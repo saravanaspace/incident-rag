@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The project installs and runs with Python 3.11 through uv.
-- [ ] Make targets exist for ingestion, asking questions, starting the UI, and running tests.
-- [ ] Local caches, indexes, credentials, and source text are excluded from version control.
-- [ ] The test target runs offline without API credentials.
+- [x] The project installs and runs with Python 3.11 through uv.
+- [x] Make targets exist for ingestion, asking questions, starting the UI, and running tests.
+- [x] Local caches, indexes, credentials, and source text are excluded from version control.
+- [x] The test target runs offline without API credentials.
