@@ -46,6 +46,16 @@ def _install_providers(monkeypatch: MonkeyPatch, client: Mock, collection: Mock)
     )
 
 
+def test_chunk_text_uses_fixed_size_and_overlap() -> None:
+    text = "x" * 1_100
+
+    chunks = pipeline.chunk_text(text)
+
+    assert [len(chunk) for chunk in chunks] == [1_000, 300]
+    assert chunks[0][-200:] == chunks[1][:200]
+    assert "".join((chunks[0], chunks[1][200:])) == text
+
+
 def test_answer_question_returns_citations_and_scored_retrieved_chunks(
     monkeypatch: MonkeyPatch,
 ) -> None:

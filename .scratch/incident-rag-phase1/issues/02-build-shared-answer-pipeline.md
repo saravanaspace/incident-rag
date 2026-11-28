@@ -11,3 +11,12 @@
 - [x] Generated answers are instructed to use only retrieved evidence and abstain when evidence is insufficient.
 - [x] Returned citations include title, company, and source URL, and retrieved chunks include their scores.
 - [x] Focused tests use synthetic fixtures and mocked providers, including a supported abstention case.
+
+## Answer
+
+Implemented the shared answer pipeline and fixed-size overlapping text chunking.
+`make test` passes (6 tests and strict mypy).
+
+Context: [pipeline implementation](../../../src/incident_rag/pipeline.py),
+[focused tests](../../../tests/test_pipeline.py), and
+[pipeline defaults](../../../README.md).

@@ -53,6 +53,19 @@ class AnswerResult:
     abstained: bool
 
 
+def chunk_text(text: str) -> list[str]:
+    """Split text into fixed-size character chunks with a fixed overlap."""
+    chunks: list[str] = []
+    start = 0
+    while start < len(text):
+        end = min(start + CHUNK_SIZE, len(text))
+        chunks.append(text[start:end])
+        if end == len(text):
+            break
+        start = end - CHUNK_OVERLAP
+    return chunks
+
+
 def _get_collection() -> Collection:
     client = PersistentClient(path=str(VECTOR_STORE_DIR))
     return client.get_or_create_collection(
@@ -88,6 +101,10 @@ def _retrieved_chunks(
         or not all_distances
     ):
         raise RuntimeError("Vector store returned incomplete retrieval results")
+    if not (
+        len(all_documents) == len(all_metadatas) == len(all_distances)
+    ):
+        raise RuntimeError("Vector store returned mismatched retrieval results")
     documents = all_documents[0]
     metadatas = all_metadatas[0]
     distances = all_distances[0]
@@ -175,6 +192,8 @@ def answer_question(question: str) -> AnswerResult:
             },
         ],
     )
+    if not response.choices:
+        raise RuntimeError("Generation provider returned no choices")
     content = response.choices[0].message.content
     if content is None or not content.strip():
         raise RuntimeError("Generation provider returned no answer")
