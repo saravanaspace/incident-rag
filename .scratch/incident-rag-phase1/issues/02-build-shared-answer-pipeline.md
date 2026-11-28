@@ -4,10 +4,10 @@
 
 **Blocked by:** 01: Scaffold the runnable Python project
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The pipeline uses a fixed, documented top-k retrieval and chunking configuration.
-- [ ] Embedding and generation providers use environment-configurable model IDs with the specified defaults.
-- [ ] Generated answers are instructed to use only retrieved evidence and abstain when evidence is insufficient.
-- [ ] Returned citations include title, company, and source URL, and retrieved chunks include their scores.
-- [ ] Focused tests use synthetic fixtures and mocked providers, including a supported abstention case.
+- [x] The pipeline uses a fixed, documented top-k retrieval and chunking configuration.
+- [x] Embedding and generation providers use environment-configurable model IDs with the specified defaults.
+- [x] Generated answers are instructed to use only retrieved evidence and abstain when evidence is insufficient.
+- [x] Returned citations include title, company, and source URL, and retrieved chunks include their scores.
+- [x] Focused tests use synthetic fixtures and mocked providers, including a supported abstention case.
