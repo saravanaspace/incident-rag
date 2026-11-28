@@ -18,9 +18,10 @@ make test
 `make test` runs the offline pytest suite and strict mypy checks. Neither
 requires API credentials or makes network requests.
 
-The `make ingest`, `make ask QUESTION="..."`, and `make ui` targets are the
-planned entry points for the ingestion command, CLI, and Streamlit UI; their
-application modules are added by the subsequent implementation tasks.
+The `make ingest`, `make ask QUESTION="..."`, `make eval`, and `make ui`
+targets are planned entry points for ingestion, the CLI, evaluation, and the
+Streamlit UI. Their application modules are added by subsequent implementation
+tasks; evaluation is part of the later evaluation phase.
 
 Source cache files belong in `data/cache/`, and the persistent Chroma index
 belongs in `data/chroma/`. Both paths, along with local environment files, are
