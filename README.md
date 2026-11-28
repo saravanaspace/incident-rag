@@ -1,9 +1,30 @@
 # Incident RAG
 
-A planned, starter-friendly retrieval-augmented generation (RAG) app for
-exploring public incident postmortems. The project is currently at the planning
-stage: the Phase 1 specification is approved, but the application has not yet
-been implemented.
+A starter-friendly retrieval-augmented generation (RAG) app for exploring
+public incident postmortems. The approved Phase 1 specification and acceptance
+criteria are in
+[`.scratch/incident-rag-phase1/spec.md`](.scratch/incident-rag-phase1/spec.md).
+
+## Development setup
+
+The project targets Python 3.11 and uses [uv](https://docs.astral.sh/uv/) for
+dependency management:
+
+```sh
+uv sync --group dev
+make test
+```
+
+`make test` runs the offline pytest suite and strict mypy checks. Neither
+requires API credentials or makes network requests.
+
+The `make ingest`, `make ask QUESTION="..."`, and `make ui` targets are the
+planned entry points for the ingestion command, CLI, and Streamlit UI; their
+application modules are added by the subsequent implementation tasks.
+
+Source cache files belong in `data/cache/`, and the persistent Chroma index
+belongs in `data/chroma/`. Both paths, along with local environment files, are
+excluded from version control.
 
 ## Planned MVP
 
@@ -35,10 +56,8 @@ be verified, ingestion will stop and report the count rather than relaxing the
 eligibility rules. Cached source text and the local vector index will not be
 committed.
 
-## Development status
+## Project direction
 
-The approved Phase 1 specification and acceptance criteria are in
-[`.scratch/incident-rag-phase1/spec.md`](.scratch/incident-rag-phase1/spec.md).
 The repository's project direction and workflow are described in
 [`prompt.md`](prompt.md), with local documentation conventions in
 [`docs/agents/`](docs/agents/).
