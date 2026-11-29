@@ -18,10 +18,12 @@ make test
 `make test` runs the offline pytest suite and strict mypy checks. Neither
 requires API credentials or makes network requests.
 
-The `make ingest`, `make ask QUESTION="..."`, `make eval`, and `make ui`
-targets are planned entry points for ingestion, the CLI, evaluation, and the
-Streamlit UI. Their application modules are added by subsequent implementation
-tasks; evaluation is part of the later evaluation phase.
+The `make ingest`, `make ask QUESTION="..."`, and `make ui` targets are the
+planned entry points for ingestion, the CLI, and Streamlit UI; their application
+modules are added by subsequent implementation tasks. The shared
+`incident_rag.pipeline.answer_question` function is implemented and is the
+common interface those callers will use. Evaluation is part of the later
+evaluation phase.
 
 Source cache files belong in `data/cache/`, and the persistent Chroma index
 belongs in `data/chroma/`. Both paths, along with local environment files, are
@@ -40,7 +42,15 @@ The first phase will provide:
 
 The planned defaults are OpenAI `text-embedding-3-small` embeddings and
 `gpt-6-luna` generation, configurable along with credentials through
-environment variables.
+environment variables. Set `OPENAI_API_KEY` for credentials; override the
+models with `OPENAI_EMBEDDING_MODEL` and `OPENAI_GENERATION_MODEL`.
+
+The shared answer pipeline retrieves the five closest chunks from a cosine
+similarity index. Documents are split into fixed 1,000-character chunks with
+200 characters of overlap. The generation prompt requires answers to use only
+retrieved evidence, cite source numbers, and abstain when evidence is
+insufficient. Returned citations are only the sources the answer cites by
+number; an answer citing no retrieved source is treated as an abstention. These settings are fixed for Phase 1 rather than user-configurable.
 
 ## Data flow and corpus requirements
 
