@@ -74,7 +74,9 @@ title, company, source URL, license, license URL, `format` (`markdown`),
 and rejected candidates; it exits non-zero while fewer than 20 qualify.
 Ingestion must call `incident_rag.corpus.require_ingestion_enabled`, which
 raises with the verified count when the gate is closed. The manifest currently
-has no verified documents, so ingestion stays disabled.
+holds 30 Apache-2.0 Markdown postmortems from
+[Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem), so the
+gate is open; the corpus has a single publisher.
 
 ## Project direction
 

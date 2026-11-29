@@ -81,6 +81,7 @@ def test_main_exit_code_reflects_gate(tmp_path: Path, capsys: pytest.CaptureFixt
     assert "Verified 2 of 20" in capsys.readouterr().out
 
 
-def test_committed_manifest_never_overstates_eligibility() -> None:
+def test_committed_manifest_passes_the_gate() -> None:
     report = corpus.evaluate_corpus(corpus.load_manifest())
-    assert report.ingestion_enabled == (report.verified_count >= 20)
+    assert report.rejected == ()
+    assert corpus.MIN_ELIGIBLE_DOCUMENTS <= report.verified_count <= 30
