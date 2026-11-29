@@ -30,6 +30,17 @@ UNLICENSED = "None stated (user-approved exception)"
 MAX_PER_COMPANY = 2
 MIN_TEXT_CHARS = 1_500
 SKIPPED_CATEGORIES = {"Table of Contents", "Other lists of postmortems", "Analysis", "Contributors"}
+# Pages reviewed and rejected: status dashboards and encyclopedia articles.
+EXCLUDED_URLS = {
+    "https://status.circleci.com/incidents/8rklh3qqckp1",
+    "https://en.wikipedia.org/wiki/Northeast_blackout_of_2003",
+    "https://status.cloud.google.com/incidents/fmEL9i2fArADKawkZAa2",
+}
+# Pages whose HTML title is a generic site name rather than the article title.
+TITLE_OVERRIDES = {
+    "https://web.archive.org/web/20211201033341/https://codeascraft.com/2012/01/23/solr-bittorrent-index-replication/": "Turbocharging Solr Index Replication with BitTorrent",
+    "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/": "Knightmare: A DevOps Cautionary Tale",
+}
 ENTRY = re.compile(r"^\[([^\]]+)\]\((https?://[^)\s]+)\)\.\s*(.*)$")
 
 
@@ -111,6 +122,8 @@ def discover(limit: int, cache_dir: Path = SOURCE_CACHE_DIR) -> list[CandidateDo
     cache_dir.mkdir(parents=True, exist_ok=True)
     candidates: list[CandidateDocument] = []
     for entry in select_diverse(parse_list(fetch(LIST_URL))):
+        if entry.url in EXCLUDED_URLS:
+            continue
         if len(candidates) >= limit:
             break
         try:
@@ -121,7 +134,7 @@ def discover(limit: int, cache_dir: Path = SOURCE_CACHE_DIR) -> list[CandidateDo
         if len(text) < MIN_TEXT_CHARS:
             print(f"skip {entry.url}: too little text", file=sys.stderr)
             continue
-        candidate = build_candidate(entry, title, text)
+        candidate = build_candidate(entry, TITLE_OVERRIDES.get(entry.url, title), text)
         name = hashlib.sha256(entry.url.encode()).hexdigest()[:16]
         (cache_dir / f"{name}.md").write_text(text, encoding="utf-8")
         candidates.append(candidate)

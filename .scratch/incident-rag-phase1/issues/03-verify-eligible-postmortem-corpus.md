@@ -32,5 +32,5 @@
   Dan Luu's list (the list repo is open; the linked pages are not). Added
   [`discover.py`](../../../src/incident_rag/discover.py) (`make discover-corpus`),
   which records those pages with `user_approved_exception: true`. The manifest is
-  now 6 licensed Chia documents plus 24 discovered pages. Their reuse terms are
+  now 6 licensed Chia documents plus 21 discovered pages (status pages and a Wikipedia article were reviewed and excluded). Their reuse terms are
   unverified.

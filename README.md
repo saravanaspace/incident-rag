@@ -75,15 +75,15 @@ and rejected candidates; it exits non-zero while fewer than 20 qualify.
 Ingestion must call `incident_rag.corpus.require_ingestion_enabled`, which
 raises with the verified count when the gate is closed. The manifest currently
 holds 6 Apache-2.0 postmortems from
-[Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem) and 24
+[Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem) and 21
 pages discovered from Dan Luu's list by `make discover-corpus`. The latter have
 no stated reuse license; they are included under an explicit user-approved
 exception (`user_approved_exception: true`), converted from HTML to Markdown,
 and cached under `data/cache/`. Discovery picks entries round-robin across the
 list's categories with at most two per company, skips pages with too little
-text, and replaces previously discovered entries on each run. Some pages
-convert poorly (for example status pages), so review the manifest before
-ingesting.
+text, and replaces previously discovered entries on each run. Pages reviewed
+and rejected (status dashboards, an encyclopedia article) are listed in
+`EXCLUDED_URLS` in `discover.py` and skipped on rerun.
 
 ## Project direction
 

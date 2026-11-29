@@ -99,19 +99,6 @@
       "user_approved_exception": true
     },
     {
-      "title": "CircleCI Platform Status",
-      "company": "CircleCI",
-      "source_url": "https://status.circleci.com/incidents/8rklh3qqckp1",
-      "license": "None stated (user-approved exception)",
-      "license_url": "https://github.com/danluu/post-mortems",
-      "format": "markdown",
-      "language": "en",
-      "reuse_policy_covers_text": false,
-      "retrieved_at": "2026-11-29T18:07:07+00:00",
-      "content_sha256": "fc28394019127e9fc4c4187bfe4fa21ece935da22592d7125b7cce68d0e9ec19",
-      "user_approved_exception": true
-    },
-    {
       "title": "Incident Report: November 8, 2021 - Jobs stuck in a \"not running\" state",
       "company": "CircleCI",
       "source_url": "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890",
@@ -174,19 +161,6 @@
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:24+00:00",
       "content_sha256": "2187aa7c104953d3aa2e4348b7a537c7c4a91b3df3d7d6d4ef8501286b51ec42",
-      "user_approved_exception": true
-    },
-    {
-      "title": "Northeast blackout of 2003 - Wikipedia",
-      "company": "FirstEnergy / General Electric",
-      "source_url": "https://en.wikipedia.org/wiki/Northeast_blackout_of_2003",
-      "license": "None stated (user-approved exception)",
-      "license_url": "https://github.com/danluu/post-mortems",
-      "format": "markdown",
-      "language": "en",
-      "reuse_policy_covers_text": false,
-      "retrieved_at": "2026-11-29T18:07:26+00:00",
-      "content_sha256": "114ed465bde542220d007c791261aeb5942cdce093a968f7d3607114bd96e2ef",
       "user_approved_exception": true
     },
     {
@@ -281,19 +255,6 @@
       "user_approved_exception": true
     },
     {
-      "title": "Service Health",
-      "company": "Google",
-      "source_url": "https://status.cloud.google.com/incidents/fmEL9i2fArADKawkZAa2",
-      "license": "None stated (user-approved exception)",
-      "license_url": "https://github.com/danluu/post-mortems",
-      "format": "markdown",
-      "language": "en",
-      "reuse_policy_covers_text": false,
-      "retrieved_at": "2026-11-29T18:07:53+00:00",
-      "content_sha256": "d8b3f5763bd46d227adc0dcc3e075035540e25e2ec093b913101ce6487760f54",
-      "user_approved_exception": true
-    },
-    {
       "title": "One, Two, Skip a Few...",
       "company": "incident.io",
       "source_url": "https://incident.io/blog/one-two-skip-a-few",
@@ -333,7 +294,7 @@
       "user_approved_exception": true
     },
     {
-      "title": "Code as Craft",
+      "title": "Turbocharging Solr Index Replication with BitTorrent",
       "company": "Etsy",
       "source_url": "https://web.archive.org/web/20211201033341/https://codeascraft.com/2012/01/23/solr-bittorrent-index-replication/",
       "license": "None stated (user-approved exception)",
@@ -359,7 +320,7 @@
       "user_approved_exception": true
     },
     {
-      "title": "Background",
+      "title": "Knightmare: A DevOps Cautionary Tale",
       "company": "Knight Capital",
       "source_url": "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/",
       "license": "None stated (user-approved exception)",
