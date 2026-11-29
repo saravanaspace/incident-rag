@@ -67,6 +67,15 @@ be verified, ingestion will stop and report the count rather than relaxing the
 eligibility rules. Cached source text and the local vector index will not be
 committed.
 
+Candidates are recorded in [`corpus/manifest.json`](corpus/manifest.json) with
+title, company, source URL, license, license URL, `format` (`markdown`),
+`language` (`en`), `reuse_policy_covers_text`, `retrieved_at` (ISO 8601), and the
+`content_sha256` of the fetched text. Run `make verify-corpus` to list verified
+and rejected candidates; it exits non-zero while fewer than 20 qualify.
+Ingestion must call `incident_rag.corpus.require_ingestion_enabled`, which
+raises with the verified count when the gate is closed. The manifest currently
+has no verified documents, so ingestion stays disabled.
+
 ## Project direction
 
 The repository's project direction and workflow are described in

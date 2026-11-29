@@ -1,6 +1,9 @@
 QUESTION ?=
 
-.PHONY: ingest ask eval ui test
+.PHONY: verify-corpus ingest ask eval ui test
+
+verify-corpus:
+	uv run python -m incident_rag.corpus
 
 ingest:
 	uv run python -m incident_rag.ingest
