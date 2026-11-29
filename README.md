@@ -74,9 +74,16 @@ title, company, source URL, license, license URL, `format` (`markdown`),
 and rejected candidates; it exits non-zero while fewer than 20 qualify.
 Ingestion must call `incident_rag.corpus.require_ingestion_enabled`, which
 raises with the verified count when the gate is closed. The manifest currently
-holds 30 Apache-2.0 Markdown postmortems from
-[Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem), so the
-gate is open; the corpus has a single publisher.
+holds 6 Apache-2.0 postmortems from
+[Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem) and 24
+pages discovered from Dan Luu's list by `make discover-corpus`. The latter have
+no stated reuse license; they are included under an explicit user-approved
+exception (`user_approved_exception: true`), converted from HTML to Markdown,
+and cached under `data/cache/`. Discovery picks entries round-robin across the
+list's categories with at most two per company, skips pages with too little
+text, and replaces previously discovered entries on each run. Some pages
+convert poorly (for example status pages), so review the manifest before
+ingesting.
 
 ## Project direction
 

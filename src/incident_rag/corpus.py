@@ -33,6 +33,8 @@ class CandidateDocument:
     reuse_policy_covers_text: bool
     retrieved_at: str
     content_sha256: str
+    # The user approved ingesting this source without an explicit reuse license.
+    user_approved_exception: bool = False
 
 
 @dataclass(frozen=True)
@@ -85,7 +87,7 @@ def find_problems(candidate: CandidateDocument) -> tuple[str, ...]:
         problems.append("source is not plain Markdown")
     if candidate.language != "en":
         problems.append("document is not English")
-    if not candidate.reuse_policy_covers_text:
+    if not (candidate.reuse_policy_covers_text or candidate.user_approved_exception):
         problems.append("reuse policy does not explicitly cover the text")
     if not _is_timestamp(candidate.retrieved_at):
         problems.append("missing or invalid retrieved_at")
@@ -126,6 +128,7 @@ def _candidate_from_json(raw: dict[str, Any]) -> CandidateDocument:
         reuse_policy_covers_text=raw.get("reuse_policy_covers_text") is True,
         retrieved_at=text("retrieved_at"),
         content_sha256=text("content_sha256"),
+        user_approved_exception=raw.get("user_approved_exception") is True,
     )
 
 

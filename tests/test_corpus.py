@@ -85,3 +85,8 @@ def test_committed_manifest_passes_the_gate() -> None:
     report = corpus.evaluate_corpus(corpus.load_manifest())
     assert report.rejected == ()
     assert corpus.MIN_ELIGIBLE_DOCUMENTS <= report.verified_count <= 30
+
+
+def test_user_approved_exception_replaces_reuse_flag() -> None:
+    exception = replace(VALID, reuse_policy_covers_text=False, user_approved_exception=True)
+    assert corpus.find_problems(exception) == ()

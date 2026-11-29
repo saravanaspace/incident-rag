@@ -28,3 +28,9 @@
 - Caveat: the corpus comes from a single publisher, and the repo has no
   per-file license headers. Other searched sources (Dan Luu's list, awesome
   postmortem lists) have no reuse terms and were excluded.
+- User approved relaxing the license requirement for sources discovered from
+  Dan Luu's list (the list repo is open; the linked pages are not). Added
+  [`discover.py`](../../../src/incident_rag/discover.py) (`make discover-corpus`),
+  which records those pages with `user_approved_exception: true`. The manifest is
+  now 6 licensed Chia documents plus 24 discovered pages. Their reuse terms are
+  unverified.
