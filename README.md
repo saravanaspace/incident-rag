@@ -49,7 +49,8 @@ The shared answer pipeline retrieves the five closest chunks from a cosine
 similarity index. Documents are split into fixed 1,000-character chunks with
 200 characters of overlap. The generation prompt requires answers to use only
 retrieved evidence, cite source numbers, and abstain when evidence is
-insufficient. These settings are fixed for Phase 1 rather than user-configurable.
+insufficient. Returned citations are only the sources the answer cites by
+number; an answer citing no retrieved source is treated as an abstention. These settings are fixed for Phase 1 rather than user-configurable.
 
 ## Data flow and corpus requirements
 

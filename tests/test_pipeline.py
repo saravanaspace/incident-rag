@@ -5,7 +5,7 @@ import incident_rag.pipeline as pipeline
 from pytest import MonkeyPatch
 
 
-def _client(answer: str = "The service recovered after a database failover.") -> Mock:
+def _client(answer: str = "The service recovered after a database failover [1].") -> Mock:
     client = Mock()
     client.embeddings.create.return_value = SimpleNamespace(
         data=[SimpleNamespace(embedding=[0.1, 0.2, 0.3])]
@@ -65,7 +65,7 @@ def test_answer_question_returns_citations_and_scored_retrieved_chunks(
 
     result = pipeline.answer_question("How did the service recover?")
 
-    assert result.answer == "The service recovered after a database failover."
+    assert result.answer == "The service recovered after a database failover [1]."
     assert result.abstained is False
     assert result.citations == [
         pipeline.Citation(
@@ -141,3 +141,16 @@ def test_answer_question_abstains_without_calling_generation_when_nothing_is_ret
     assert result.citations == []
     assert result.retrieved_chunks == []
     client.chat.completions.create.assert_not_called()
+
+
+def test_answer_question_abstains_when_answer_cites_no_retrieved_source(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    client = _client("The service recovered after a database failover.")
+    _install_providers(monkeypatch, client, _collection())
+
+    result = pipeline.answer_question("How did the service recover?")
+
+    assert result.abstained is True
+    assert result.citations == []
+    assert result.retrieved_chunks

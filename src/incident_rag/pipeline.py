@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast
 
 from chromadb import Collection, PersistentClient
 from openai import OpenAI
@@ -36,6 +37,9 @@ class Citation:
     title: str
     company: str
     source_url: str
+
+    def describe(self) -> str:
+        return f"{self.title} — {self.company} ({self.source_url})"
 
 
 @dataclass(frozen=True)
@@ -81,6 +85,12 @@ def _required_metadata(metadata: dict[str, object], key: str) -> str:
     return value
 
 
+def _first_result_row(rows: Sequence[Any] | None) -> Sequence[Any]:
+    if not rows or rows[0] is None:
+        raise RuntimeError("Vector store returned incomplete retrieval results")
+    return cast(Sequence[Any], rows[0])
+
+
 def _retrieved_chunks(
     collection: Collection, embedding: list[float]
 ) -> list[RetrievedChunk]:
@@ -89,27 +99,9 @@ def _retrieved_chunks(
         n_results=TOP_K,
         include=["documents", "metadatas", "distances"],
     )
-    all_documents = result["documents"]
-    all_metadatas = result["metadatas"]
-    all_distances = result["distances"]
-    if (
-        all_documents is None
-        or all_metadatas is None
-        or all_distances is None
-        or not all_documents
-        or not all_metadatas
-        or not all_distances
-    ):
-        raise RuntimeError("Vector store returned incomplete retrieval results")
-    if not (
-        len(all_documents) == len(all_metadatas) == len(all_distances)
-    ):
-        raise RuntimeError("Vector store returned mismatched retrieval results")
-    documents = all_documents[0]
-    metadatas = all_metadatas[0]
-    distances = all_distances[0]
-    if documents is None or metadatas is None or distances is None:
-        raise RuntimeError("Vector store returned incomplete retrieval results")
+    documents = _first_result_row(result["documents"])
+    metadatas = _first_result_row(result["metadatas"])
+    distances = _first_result_row(result["distances"])
     if not (len(documents) == len(metadatas) == len(distances)):
         raise RuntimeError("Vector store returned mismatched retrieval results")
 
@@ -138,8 +130,22 @@ def _retrieved_chunks(
     return chunks
 
 
+def _unique_citations(chunks: list[RetrievedChunk]) -> list[Citation]:
+    return list(dict.fromkeys(chunk.citation for chunk in chunks))
+
+
+def _cited_sources(answer: str, citations: list[Citation]) -> list[Citation]:
+    """Return the sources the answer cites by number, in numeric order."""
+    numbers = {int(match) for match in re.findall(r"\[(\d+)\]", answer)}
+    return [
+        citation
+        for number, citation in enumerate(citations, start=1)
+        if number in numbers
+    ]
+
+
 def _format_evidence(chunks: list[RetrievedChunk]) -> str:
-    citations = list(dict.fromkeys(chunk.citation for chunk in chunks))
+    citations = _unique_citations(chunks)
     citation_numbers = {
         citation.source_url: number
         for number, citation in enumerate(citations, start=1)
@@ -147,8 +153,7 @@ def _format_evidence(chunks: list[RetrievedChunk]) -> str:
     return "\n\n".join(
         (
             f"[{citation_numbers[chunk.citation.source_url]}] "
-            f"{chunk.citation.title} — {chunk.citation.company} "
-            f"({chunk.citation.source_url})\n{chunk.text}"
+            f"{chunk.citation.describe()}\n{chunk.text}"
         )
         for chunk in chunks
     )
@@ -170,7 +175,6 @@ def answer_question(question: str) -> AnswerResult:
     chunks = _retrieved_chunks(
         _get_collection(), embedding_response.data[0].embedding
     )
-    citations = list(dict.fromkeys(chunk.citation for chunk in chunks))
     if not chunks:
         return AnswerResult(
             answer=ABSTENTION_MESSAGE,
@@ -197,7 +201,9 @@ def answer_question(question: str) -> AnswerResult:
     content = response.choices[0].message.content
     if content is None or not content.strip():
         raise RuntimeError("Generation provider returned no answer")
-    if content.strip() == ABSTENTION_TOKEN:
+    answer = content.strip()
+    cited = _cited_sources(answer, _unique_citations(chunks))
+    if answer == ABSTENTION_TOKEN or not cited:
         return AnswerResult(
             answer=ABSTENTION_MESSAGE,
             citations=[],
@@ -205,8 +211,8 @@ def answer_question(question: str) -> AnswerResult:
             abstained=True,
         )
     return AnswerResult(
-        answer=content.strip(),
-        citations=citations,
+        answer=answer,
+        citations=cited,
         retrieved_chunks=chunks,
         abstained=False,
     )
