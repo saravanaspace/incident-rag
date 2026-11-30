@@ -1,4 +1,5 @@
 QUESTION ?=
+ARGS ?=
 
 # Load local settings (e.g. OPENAI_API_KEY) from .env when present.
 -include .env
@@ -20,7 +21,7 @@ ask:
 	uv run python -m incident_rag.cli "$(QUESTION)"
 
 eval:
-	uv run python -m incident_rag.eval
+	uv run python -m incident_rag.eval $(ARGS)
 
 ui:
 	uv run streamlit run src/incident_rag/ui.py

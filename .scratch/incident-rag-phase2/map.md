@@ -24,4 +24,4 @@ branch (Bundle A), pass the baseline gate (07), then build 08–10 (Bundle B).
 
 ## Resolved
 
-None.
+- [02: Add a validated eval set](./issues/02-eval-set-and-validator.md): `src/incident_rag/eval.py`, `eval/eval_set.json`, `tests/test_eval.py`, `Makefile`.
