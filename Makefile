@@ -1,6 +1,6 @@
 QUESTION ?=
 
-.PHONY: discover-corpus verify-corpus ingest ask eval ui test
+.PHONY: discover-corpus verify-corpus ingest ask eval ui test hooks
 
 discover-corpus:
 	uv run python -m incident_rag.discover
@@ -24,3 +24,6 @@ ui:
 test:
 	uv run --group dev pytest
 	uv run --group dev mypy src tests
+
+hooks:
+	git config core.hooksPath .githooks

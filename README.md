@@ -16,6 +16,7 @@ make ingest                      # fetch, cache, chunk, embed and index the corp
 make ask QUESTION="How did Cloudflare's leap second incident happen?"
 make ui                          # Streamlit page with answer, sources, retrieved chunks
 make test                        # offline: pytest + strict mypy
+make hooks                       # once per clone: run `make test` before every push
 ```
 
 `make test` needs no API credentials and makes no network requests.

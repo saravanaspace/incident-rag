@@ -28,11 +28,6 @@
 
 Known gaps left out of Phase 1 on purpose; address them later.
 
-- **`prompt.md` still states the original license-only rule** ("only when an
-  explicit license or reuse policy covers the text"). The [spec](./spec.md)
-  (revised 2026-11-30) and the README say license is not an eligibility
-  criterion and that the spec is the source of truth. Update or annotate
-  `prompt.md` to match.
 - **Clients are not reused across UI calls.** `answer_question` builds a new
   OpenAI client and Chroma client on every question. Fine for the CLI; cache them
   for Streamlit if latency matters (Phase 2 adds latency measurements).
