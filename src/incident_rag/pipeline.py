@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -29,8 +31,12 @@ DEFAULT_GENERATION_MODEL = "openai/gpt-oss-120b"
 DEFAULT_GENERATION_BASE_URL = "https://api.groq.com/openai/v1"
 # The client retries 429s and transient server errors, honouring Retry-After.
 DEFAULT_MAX_RETRIES = 4
-RETRIEVAL_MODES = ("vector",)
-DEFAULT_RETRIEVAL_MODE = "vector"
+RETRIEVAL_MODES = ("vector", "hybrid")
+DEFAULT_RETRIEVAL_MODE = "hybrid"
+CANDIDATE_POOL = 20  # per-ranking candidates fed to hybrid fusion; larger than TOP_K
+RRF_K = 60  # reciprocal rank fusion constant: score = sum of 1 / (RRF_K + rank)
+BM25_K1 = 1.5
+BM25_B = 0.75
 ABSTENTION_TOKEN = "INSUFFICIENT_EVIDENCE"
 ABSTENTION_MESSAGE = (
     "I couldn't find this in the corpus. The retrieved postmortems do not support "
@@ -83,6 +89,7 @@ class AnswerResult:
     generation_seconds: float = 0.0
     cost_usd: float | None = None  # None means unavailable, never zero.
     total_tokens: int | None = None  # Provider-reported usage; None when not reported.
+    retrieval_mode: str = DEFAULT_RETRIEVAL_MODE
 
 
 def format_metrics(result: AnswerResult) -> str:
@@ -190,26 +197,121 @@ def _first_result_row(rows: Sequence[Any] | None) -> Sequence[Any]:
     return cast(Sequence[Any], rows[0])
 
 
-def _retrieved_chunks(
-    collection: Collection, embedding: list[float]
-) -> list[RetrievedChunk]:
+@dataclass(frozen=True)
+class _Candidate:
+    id: str | None
+    document: str
+    metadata: dict[str, object]
+    score: float
+
+
+def _vector_candidates(
+    collection: Collection, embedding: list[float], n_results: int
+) -> list[_Candidate]:
     result = collection.query(
         query_embeddings=[cast(Sequence[float], embedding)],
-        n_results=TOP_K,
+        n_results=n_results,
         include=["documents", "metadatas", "distances"],
     )
     documents = _first_result_row(result["documents"])
     metadatas = _first_result_row(result["metadatas"])
     distances = _first_result_row(result["distances"])
-    if not (len(documents) == len(metadatas) == len(distances)):
+    ids = _first_result_row(result["ids"]) if result.get("ids") else [None] * len(documents)
+    if not (len(documents) == len(metadatas) == len(distances) == len(ids)):
         raise RuntimeError("Vector store returned mismatched retrieval results")
+    return [
+        _Candidate(cast("str | None", id_), document, cast(dict[str, object], metadata), 1.0 - distance)
+        for id_, document, metadata, distance in zip(
+            ids, documents, metadatas, distances, strict=True
+        )
+    ]
 
+
+def _tokenize(text: str) -> list[str]:
+    return re.findall(r"\w+", text.lower())
+
+
+@dataclass(frozen=True)
+class _KeywordIndex:
+    """In-memory BM25, reused while the stored chunk snapshot is unchanged."""
+
+    candidates: dict[str, _Candidate]
+    term_counts: dict[str, Counter[str]]
+    document_frequency: Counter[str]
+    average_length: float
+
+    def top(self, query: str, n: int) -> list[_Candidate]:
+        terms = set(_tokenize(query))
+        total = len(self.term_counts)
+        scored: list[tuple[float, str]] = []
+        for id_, counts in self.term_counts.items():
+            length = sum(counts.values())
+            score = 0.0
+            for term in sorted(terms & counts.keys()):  # fixed order keeps float sums reproducible
+                frequency = self.document_frequency[term]
+                idf = math.log(1 + (total - frequency + 0.5) / (frequency + 0.5))
+                tf = counts[term]
+                norm = tf + BM25_K1 * (1 - BM25_B + BM25_B * length / self.average_length)
+                score += idf * tf * (BM25_K1 + 1) / norm
+            if score > 0:
+                scored.append((score, id_))
+        scored.sort(key=lambda pair: (-pair[0], pair[1]))
+        return [
+            _Candidate(id_, self.candidates[id_].document, self.candidates[id_].metadata, score)
+            for score, id_ in scored[:n]
+        ]
+
+
+_BM25_CACHE: dict[str, _KeywordIndex] = {}
+
+
+def _keyword_index(collection: Collection) -> _KeywordIndex:
+    stored = collection.get(include=["documents", "metadatas"])
+    ids = stored["ids"]
+    documents = stored["documents"] or []
+    metadatas = stored["metadatas"] or []
+    candidates = {
+        id_: _Candidate(id_, document, cast(dict[str, object], metadata), 0.0)
+        for id_, document, metadata in zip(ids, documents, metadatas, strict=True)
+    }
+    key = str(VECTOR_STORE_DIR)
+    cached = _BM25_CACHE.get(key)
+    if cached is not None and cached.candidates == candidates:
+        return cached
+    term_counts = {id_: Counter(_tokenize(c.document)) for id_, c in candidates.items()}
+    document_frequency: Counter[str] = Counter()
+    for counts in term_counts.values():
+        document_frequency.update(counts.keys())
+    lengths = [sum(counts.values()) for counts in term_counts.values()]
+    index = _KeywordIndex(
+        candidates, term_counts, document_frequency, sum(lengths) / len(lengths) if lengths else 1.0
+    )
+    _BM25_CACHE.clear()
+    _BM25_CACHE[key] = index
+    return index
+
+
+def _fuse(rankings: Sequence[Sequence[_Candidate]]) -> list[_Candidate]:
+    """Reciprocal rank fusion; the fused score replaces the per-ranking scores."""
+    fused: dict[str, float] = {}
+    by_id: dict[str, _Candidate] = {}
+    for ranking in rankings:
+        for rank, candidate in enumerate(ranking, start=1):
+            if candidate.id is None:
+                raise RuntimeError("Vector store returned results without ids")
+            by_id.setdefault(candidate.id, candidate)
+            fused[candidate.id] = fused.get(candidate.id, 0.0) + 1.0 / (RRF_K + rank)
+    ordered = sorted(fused, key=lambda id_: -fused[id_])  # stable: vector order breaks ties
+    return [
+        _Candidate(id_, by_id[id_].document, by_id[id_].metadata, fused[id_]) for id_ in ordered
+    ]
+
+
+def _to_chunks(candidates: Sequence[_Candidate]) -> list[RetrievedChunk]:
     citations_by_url: dict[str, Citation] = {}
     chunks: list[RetrievedChunk] = []
-    for document, raw_metadata, distance in zip(
-        documents, metadatas, distances, strict=True
-    ):
-        metadata = cast(dict[str, object], raw_metadata)
+    for candidate in candidates:
+        metadata = candidate.metadata
         source_url = _required_metadata(metadata, "source_url")
         citation = citations_by_url.get(source_url)
         if citation is None:
@@ -220,13 +322,7 @@ def _retrieved_chunks(
                 number=len(citations_by_url) + 1,
             )
             citations_by_url[source_url] = citation
-        chunks.append(
-            RetrievedChunk(
-                text=document,
-                score=1.0 - distance,
-                citation=citation,
-            )
-        )
+        chunks.append(RetrievedChunk(text=candidate.document, score=candidate.score, citation=citation))
     return chunks
 
 
@@ -288,14 +384,36 @@ def _estimated_cost(usage: Any, model: str) -> float | None:
     return (prompt * input_price + completion * output_price) / 1_000_000
 
 
+def retrieval_mode() -> str:
+    """The default retrieval mode for the CLI and UI; `RETRIEVAL_MODE` overrides it."""
+    mode = os.getenv("RETRIEVAL_MODE", "").strip() or DEFAULT_RETRIEVAL_MODE
+    if mode not in RETRIEVAL_MODES:
+        raise ValueError(f"RETRIEVAL_MODE must be one of {RETRIEVAL_MODES}, got {mode!r}")
+    return mode
+
+
 def retrieve(question: str, mode: str = DEFAULT_RETRIEVAL_MODE) -> list[RetrievedChunk]:
-    """Return the top `TOP_K` chunks for a question using the given retrieval mode."""
+    """Return the top `TOP_K` chunks for a question using the given retrieval mode.
+
+    In `hybrid` mode the score is a reciprocal-rank-fusion score, not a cosine similarity.
+    """
     if mode not in RETRIEVAL_MODES:
         raise ValueError(f"unknown retrieval mode {mode!r}; expected one of {RETRIEVAL_MODES}")
     collection = open_collection()
-    if collection.count() == 0:
+    count = collection.count()
+    if count == 0:
         raise IndexNotReadyError("The local index is empty; run `make ingest` first.")
-    return _retrieved_chunks(collection, embed([question])[0])
+    embedding = embed([question])[0]
+    if mode == "vector":
+        return _to_chunks(_vector_candidates(collection, embedding, TOP_K))
+    pool = min(CANDIDATE_POOL, count)
+    fused = _fuse(
+        [
+            _vector_candidates(collection, embedding, pool),
+            _keyword_index(collection).top(question, pool),
+        ]
+    )
+    return _to_chunks(fused[:TOP_K])
 
 
 def index_identity() -> dict[str, object]:
@@ -308,13 +426,14 @@ def index_identity() -> dict[str, object]:
     }
 
 
-def answer_question(question: str) -> AnswerResult:
+def answer_question(question: str, mode: str | None = None) -> AnswerResult:
     """Answer one question independently using the persistent local index."""
     if not question.strip():
         raise ValueError("question must not be empty")
 
+    mode = mode or retrieval_mode()
     started = time.perf_counter()
-    chunks = retrieve(question)
+    chunks = retrieve(question, mode)
     retrieved_at = time.perf_counter()
     retrieval_seconds = retrieved_at - started
     if not chunks:
@@ -327,6 +446,7 @@ def answer_question(question: str) -> AnswerResult:
             retrieval_seconds=retrieval_seconds,
             generation_seconds=0.0,
             cost_usd=0.0,
+            retrieval_mode=mode,
         )
 
     model = generation_model()
@@ -371,6 +491,7 @@ def answer_question(question: str) -> AnswerResult:
             generation_seconds=finished - retrieved_at,
             cost_usd=cost_usd,
             total_tokens=total_tokens,
+            retrieval_mode=mode,
         )
     return AnswerResult(
         answer=answer,
@@ -382,4 +503,5 @@ def answer_question(question: str) -> AnswerResult:
         generation_seconds=finished - retrieved_at,
         cost_usd=cost_usd,
         total_tokens=total_tokens,
+        retrieval_mode=mode,
     )

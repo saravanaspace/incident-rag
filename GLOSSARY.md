@@ -27,6 +27,29 @@ embedding model it was built with.
 
 **Retrieved chunk** — A chunk returned for a question, with its retrieval score.
 
+**Eval set** — The committed, reviewed list of questions with known expected source
+postmortems (`eval/eval_set.json`), in three categories: factual, cross-document and
+unanswerable.
+
+**Hit rate** — The share of answerable eval questions whose retrieved chunks include
+at least one expected source postmortem.
+
+**MRR** — Mean reciprocal rank: the mean of 1 / (rank of the first expected source
+among the distinct retrieved sources), counting 0 for a miss.
+
+**Retrieval mode** — How chunks are retrieved: `vector` (cosine similarity) or `hybrid`
+(the default, [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md)). The only swappable retrieval setting; chunking, chunk size,
+overlap and top-k are fixed.
+
+**Hybrid search** — Retrieval that merges a BM25 keyword ranking and the vector
+ranking by reciprocal rank fusion. Its chunk score is a fused rank score, not a
+cosine similarity.
+
+**Baseline** — The committed vector-only eval record
+(`eval/baselines/vector-baseline.json`, 35 questions) that hybrid search is compared
+against. The two-mode retrieval-only comparison is
+`eval/baselines/comparison-retrieval-only.json`.
+
 **Citation** — A numbered reference (title, company, source URL) to a source
 postmortem, numbered by first retrieval and shared by the evidence prompt, CLI, and UI.
 

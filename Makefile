@@ -18,7 +18,7 @@ ingest:
 
 ask:
 	@test -n "$(QUESTION)" || (echo 'Usage: make ask QUESTION="your question"' >&2; exit 2)
-	uv run python -m incident_rag.cli "$(QUESTION)"
+	uv run python -m incident_rag.cli "$(QUESTION)" $(ARGS)
 
 eval:
 	uv run python -m incident_rag.eval $(ARGS)

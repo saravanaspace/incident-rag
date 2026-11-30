@@ -182,6 +182,7 @@ def test_retrieval_only_scores_distinct_sources_and_writes_latest_file(
         evalset.load_eval_set(eval_path, known_sources=set(SRC.values())),
         eval_path=eval_path,
         results_path=results_path,
+        mode="vector",
     )
 
     metrics = results["metrics"]
@@ -218,8 +219,10 @@ def test_main_retrieval_only_runs_without_generation_key(
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "hit rate" in out and "MRR" in out
-    assert (tmp_path / "latest.json").exists()
+    assert "overall.hit_rate" in out and "overall.mrr" in out
+    assert "vector" in out and "hybrid" in out and "answers." not in out
+    saved = json.loads((tmp_path / "latest.json").read_text(encoding="utf-8"))
+    assert list(saved["modes"]) == ["vector", "hybrid"]
 
 
 # --- answer-level eval ---------------------------------------------------
@@ -263,15 +266,19 @@ def _run(
     rpm: int = 20,
     tpm: int = 60_000,
     budget: int = 150_000,
+    judge_budget: int | None = None,
     judge_behaviour: dict[str, Any] | None = None,
     judge_calls: list[str] | None = None,
     progress: bool = False,
     fresh: bool = False,
     announce: Any = None,
+    modes: tuple[str, ...] = ("vector",),
+    eval_path: Path | None = None,
+    mode_calls: list[tuple[str, str]] | None = None,
 ) -> tuple[dict[str, Any], list[str], _Clock]:
     from incident_rag.pacing import Pacer
 
-    eval_path = _synthetic_set(tmp_path)
+    eval_path = eval_path or _synthetic_set(tmp_path)
     clock = _Clock()
     calls: list[str] = []
     judge_behaviour = judge_behaviour or {}
@@ -284,8 +291,10 @@ def _run(
             raise outcome
         return outcome
 
-    def answer(question: str) -> Any:
+    def answer(question: str, mode: str) -> Any:
         calls.append(question)
+        if mode_calls is not None:
+            mode_calls.append((question, mode))
         outcome = behaviour.get(question, _answer(False))
         if isinstance(outcome, Exception):
             raise outcome
@@ -298,11 +307,17 @@ def _run(
         answer=answer,
         judge=judge,
         pacer=Pacer(rpm, tpm, budget, clock=clock, sleep=clock.sleep),
-        judge_pacer=Pacer(rpm, tpm, budget, clock=clock, sleep=clock.sleep),
+        judge_pacer=Pacer(
+            rpm, tpm, budget if judge_budget is None else judge_budget,
+            clock=clock, sleep=clock.sleep,
+        ),
         progress_path=tmp_path / "progress.json" if progress else None,
         fresh=fresh,
         announce=announce,
+        modes=modes,
     )
+    if len(modes) == 1:  # single-mode tests read the mode's sections at the top level
+        results = {**results, **results["modes"][modes[0]]}
     return results, calls, clock
 
 
@@ -323,7 +338,7 @@ def test_answer_eval_calls_the_answer_function_once_per_question_and_reports_rat
     assert results["status"] == "complete"
     assert results["metrics"]["overall"]["hit_rate"] == 0.75  # retrieval metrics retained
     saved = json.loads((tmp_path / "latest.json").read_text(encoding="utf-8"))
-    assert saved == results
+    assert saved["modes"] == results["modes"] and saved["status"] == "complete"
 
 
 def test_answer_eval_waits_for_token_window_between_calls(tmp_path: Path, index: None) -> None:
@@ -364,10 +379,11 @@ def test_answer_eval_records_a_failed_call_and_continues(tmp_path: Path, index: 
 def test_report_shows_failures_and_incomplete_status(tmp_path: Path, index: None) -> None:
     results, _, _ = _run(tmp_path, {"near c": RuntimeError("boom")}, budget=100_000)
 
-    report = evalset.format_answer_report(results)
+    report = evalset.format_comparison_report(results)
 
     assert "INCOMPLETE" in report and "Failed calls: 2" in report and "f2" in report
-    assert "Abstention rate" in report and "False-abstention rate" in report
+    assert "answers.unanswerable.abstention_rate" in report
+    assert "answers.answerable.false_abstention_rate" in report
 
 
 def test_plain_main_runs_the_answer_level_pass_and_exits_nonzero_when_incomplete(
@@ -375,7 +391,7 @@ def test_plain_main_runs_the_answer_level_pass_and_exits_nonzero_when_incomplete
 ) -> None:
     import incident_rag.pipeline as pipeline
 
-    def answer(question: str) -> Any:
+    def answer(question: str, mode: str = "vector") -> Any:
         if question == "near c":
             raise RuntimeError("provider down")
         return _answer(False)
@@ -391,7 +407,7 @@ def test_plain_main_runs_the_answer_level_pass_and_exits_nonzero_when_incomplete
 
     out = capsys.readouterr().out
     assert code == 2
-    assert "Abstention rate" in out and "Failed calls: 2" in out
+    assert "answers.unanswerable.abstention_rate" in out and "Failed calls: 2" in out
 
 
 # --- judge pass and resumable runs ---------------------------------------
@@ -449,7 +465,7 @@ def test_failed_judge_call_is_recorded_and_excluded_only_from_judge_metrics(
     assert results["answers"]["metrics"]["answerable"]["count"] == 4
     assert results["status"] == "incomplete"
     assert results["metrics"]["overall"]["hit_rate"] == 0.75
-    assert "Judge failures: 2" in evalset.format_answer_report(results)
+    assert "Judge failures: 2" in evalset.format_comparison_report(results)
 
 
 def test_resume_reuses_completed_stages_and_retries_only_failures(
@@ -537,3 +553,176 @@ def test_load_results_reads_single_mode_file_and_rejects_bad_files(tmp_path: Pat
     results = er.load_results(good)
     assert results.complete and list(results.modes) == ["vector"]
     assert er.flatten_metrics(results.modes["vector"]["metrics"]) == {"a.b": "1.000"}
+
+
+# --- two-mode comparison ---------------------------------------------------
+
+SRC["k"] = "https://k.example/pm"
+
+
+@pytest.fixture
+def keyword_index(index: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    import incident_rag.pipeline as pipeline
+
+    # Five closer chunks fill the vector top five, so the keyword chunk is only found by BM25.
+    monkeypatch.setitem(VECTORS, "zx9", [1.0, 0.0, 0.0])
+    monkeypatch.setattr(pipeline, "_BM25_CACHE", {})
+    collection = pipeline.open_collection(create=True)
+    extra = [(f"a{n}", "a", f"filler {n}", [1.0, 0.01 * n, 0.0]) for n in range(3, 6)]
+    extra.append(("k1", "k", "error code ZX9 is the upstream timeout", [0.0, 1.0, 0.0]))
+    for id_, name, text, vector in extra:
+        collection.add(
+            ids=[id_],
+            documents=[text],
+            embeddings=cast(Any, [vector]),
+            metadatas=[{"title": name, "company": name, "source_url": SRC[name]}],
+        )
+
+
+def _keyword_set(tmp_path: Path) -> Path:
+    return _write(
+        tmp_path,
+        [
+            {"id": "kw", "question": "zx9", "category": "factual", "expected_sources": [SRC["k"]]},
+            {"id": "f2", "question": "near a", "category": "factual", "expected_sources": [SRC["a"]]},
+        ],
+    )
+
+
+def test_hybrid_scores_strictly_higher_than_vector_on_an_exact_keyword_question(
+    tmp_path: Path, keyword_index: None
+) -> None:
+    eval_path = _keyword_set(tmp_path)
+
+    results = evalset.run_retrieval_comparison(
+        evalset.load_eval_set(eval_path, known_sources=set(SRC.values())),
+        eval_path=eval_path,
+        results_path=tmp_path / "latest.json",
+    )
+
+    modes = results["modes"]
+    assert list(modes) == ["vector", "hybrid"]
+    assert modes["vector"]["metrics"]["overall"] == {"hit_rate": 0.5, "mrr": 0.5}
+    assert modes["hybrid"]["metrics"]["overall"]["hit_rate"] == 1.0
+    assert modes["hybrid"]["metrics"]["overall"]["mrr"] > modes["vector"]["metrics"]["overall"]["mrr"]
+    assert json.loads((tmp_path / "latest.json").read_text(encoding="utf-8")) == results
+
+
+def test_two_mode_run_reuses_answers_and_judgements_for_identical_retrieval(
+    tmp_path: Path, keyword_index: None
+) -> None:
+    mode_calls: list[tuple[str, str]] = []
+    judge_calls: list[str] = []
+
+    results, _, _ = _run(
+        tmp_path,
+        {},
+        modes=("vector", "hybrid"),
+        eval_path=_keyword_set(tmp_path),
+        mode_calls=mode_calls,
+        judge_calls=judge_calls,
+    )
+
+    # "near a" retrieves the same chunks in both modes; "zx9" differs.
+    assert mode_calls == [("zx9", "vector"), ("near a", "vector"), ("zx9", "hybrid")]
+    assert judge_calls == ["zx9", "near a", "zx9"]
+    assert results["status"] == "complete"
+    for mode in ("vector", "hybrid"):
+        assert results["modes"][mode]["answers"]["metrics"]["answerable"]["count"] == 2
+        assert results["modes"][mode]["judge"]["metrics"]["judged"] == 2
+    assert results["resume"]["answers_shared_across_modes"] == 1
+    assert results["resume"]["judgements_shared_across_modes"] == 1
+    assert results["modes"]["hybrid"]["metrics"]["overall"]["hit_rate"] == 1.0
+
+
+def test_two_mode_plan_counts_shared_questions_once_and_report_lists_both_modes(
+    tmp_path: Path, keyword_index: None
+) -> None:
+    lines: list[str] = []
+
+    results, _, _ = _run(
+        tmp_path, {}, modes=("vector", "hybrid"), eval_path=_keyword_set(tmp_path), announce=lines.append
+    )
+
+    assert "up to 6 provider calls (3 answer, 3 judge)" in lines[0]
+    report = evalset.format_comparison_report(results)
+    assert "vector" in report and "hybrid" in report
+    assert "fused rank scores" in report and "shared across modes" in report
+    assert "judge.correctness_mean (approximate)" in report
+
+
+def test_two_mode_run_resumes_per_mode_and_a_new_mode_list_is_a_new_run(
+    tmp_path: Path, keyword_index: None
+) -> None:
+    both = ("vector", "hybrid")
+    path = _keyword_set(tmp_path)
+    _run(tmp_path, {}, modes=both, eval_path=path, progress=True)
+
+    _, calls, _ = _run(tmp_path, {}, modes=both, eval_path=path, progress=True)
+    assert calls == []
+
+    _, calls_vector, _ = _run(tmp_path, {}, eval_path=path, progress=True)
+    assert len(calls_vector) == 2  # vector alone is a different configuration
+
+
+@pytest.mark.parametrize("interruption", ["budget", "failure", "independent-answer"])
+def test_resume_judges_a_saved_shared_answer_only_once(
+    tmp_path: Path, keyword_index: None, interruption: str
+) -> None:
+    path = _write(tmp_path, [{
+        "id": "f2", "question": "near a", "category": "factual",
+        "expected_sources": [SRC["a"]],
+    }])
+    first, calls, _ = _run(
+        tmp_path, {}, modes=("vector", "hybrid"), eval_path=path, progress=True,
+        judge_budget=1 if interruption == "budget" else None,
+        judge_behaviour={"near a": RuntimeError("judge unavailable")}
+        if interruption != "budget" else None,
+    )
+    assert first["status"] == "incomplete"
+    assert calls == ["near a"]
+    if interruption == "independent-answer":
+        progress_path = tmp_path / "progress.json"
+        progress = json.loads(progress_path.read_text(encoding="utf-8"))
+        run = next(iter(progress["runs"].values()))
+        run["modes"]["hybrid"]["answers"]["f2"]["answer"] = "A different saved answer"
+        progress_path.write_text(json.dumps(progress), encoding="utf-8")
+    judge_calls: list[str] = []
+    lines: list[str] = []
+
+    results, calls, _ = _run(
+        tmp_path, {}, modes=("vector", "hybrid"), eval_path=path, progress=True,
+        judge_calls=judge_calls, announce=lines.append,
+    )
+
+    assert calls == []
+    count = 2 if interruption == "independent-answer" else 1
+    assert judge_calls == ["near a"] * count
+    assert f"up to {count} provider calls (0 answer, {count} judge)" in lines[0]
+    assert results["status"] == "complete"
+    assert results["modes"]["vector"]["judge"] == results["modes"]["hybrid"]["judge"]
+
+
+def test_question_comparison_normalises_missing_mode_results(tmp_path: Path) -> None:
+    from incident_rag import eval_results
+
+    results = {
+        "status": "incomplete",
+        "settings": {"top_k": 5},
+        "eval_set": {"size": 2},
+        "modes": {
+            "vector": {"questions": [
+                {"id": 1, "category": "factual", "hit": False},
+                {"id": 2, "category": "unanswerable"},
+            ]},
+            "hybrid": {"questions": [
+                {"id": "1", "category": "factual", "hit": True, "rank": 1},
+            ]},
+        },
+    }
+    assert eval_results.question_rows(eval_results.parse_results(results)) == [
+        {"id": "1", "category": "factual", "vector": "MISS", "hybrid": "hit (rank 1)"},
+        {"id": "2", "category": "unanswerable", "vector": "—", "hybrid": "—"},
+    ]
+    report = evalset.format_comparison_report(results)
+    assert "factual" in report and "unanswerable" in report

@@ -4,7 +4,14 @@ import streamlit as st
 from openai import OpenAIError
 
 from incident_rag import eval_results
-from incident_rag.pipeline import AnswerResult, answer_question, format_metrics
+from incident_rag.pipeline import (
+    DEFAULT_RETRIEVAL_MODE,
+    RETRIEVAL_MODES,
+    AnswerResult,
+    answer_question,
+    format_metrics,
+    retrieval_mode,
+)
 
 
 def render_result(result: AnswerResult) -> None:
@@ -20,8 +27,13 @@ def render_result(result: AnswerResult) -> None:
     with st.expander("Retrieved chunks"):
         for chunk in result.retrieved_chunks:
             citation = chunk.citation
+            score = (
+                f"Fused rank score {chunk.score:.4f} (not a cosine similarity)"
+                if result.retrieval_mode == "hybrid"
+                else f"Score {chunk.score:.3f}"
+            )
             st.caption(
-                f"Score {chunk.score:.3f} · [{citation.number}] {citation.title} — "
+                f"{score} · [{citation.number}] {citation.title} — "
                 f"{citation.company} ({citation.source_url})"
             )
             st.text(chunk.text)
@@ -52,29 +64,20 @@ def render_eval_results() -> None:
         st.caption("Models: " + ", ".join(f"{k}: {v}" for k, v in results.models.items()))
     st.caption(f"Judge-based numbers are {eval_results.APPROXIMATE}, not ground truth.")
 
-    columns = st.columns(len(results.modes) or 1)
-    for column, (mode, body) in zip(columns, results.modes.items()):
-        with column:
-            st.subheader(mode)
-            if body["failures"]:
-                st.warning(f"{body['failures']} recorded failure(s) in this mode.")
-            st.table(
-                [
-                    {"metric": name, "value": value}
-                    for name, value in eval_results.flatten_metrics(body["metrics"]).items()
-                ]
-            )
+    st.subheader("Metrics by retrieval mode")
+    for mode, body in results.modes.items():
+        if body["failures"]:
+            st.warning(f"{body['failures']} recorded failure(s) in mode {mode}.")
+    rows = eval_results.comparison_rows(results)
+    if rows:
+        st.table(rows)
+    else:
+        st.caption("No metrics in this file.")
 
     st.subheader("Per question")
-    by_id: dict[str, dict[str, str]] = {}
-    for mode, body in results.modes.items():
-        for question in body["questions"]:
-            row = by_id.setdefault(
-                str(question.get("id", "?")), {"category": str(question.get("category", ""))}
-            )
-            row[mode] = eval_results.question_result(question)
-    if by_id:
-        st.table([{"id": qid, **row} for qid, row in by_id.items()])
+    question_rows = eval_results.question_rows(results)
+    if question_rows:
+        st.table(question_rows)
     else:
         st.caption("No per-question results in this file.")
 
@@ -90,10 +93,21 @@ with eval_tab:
     render_eval_results()
 with ask_tab:
     history: list[tuple[str, AnswerResult]] = st.session_state.setdefault("history", [])
+    try:
+        default_mode = retrieval_mode()
+    except ValueError as error:
+        st.error(str(error))
+        default_mode = DEFAULT_RETRIEVAL_MODE
+    mode = st.selectbox(
+        "Retrieval mode",
+        RETRIEVAL_MODES,
+        index=RETRIEVAL_MODES.index(default_mode),
+        help="Hybrid fuses BM25 keyword and vector rankings; its chunk scores are rank scores.",
+    )
     if question := st.chat_input("Ask a question"):
         try:
             with st.spinner("Searching postmortems..."):
-                history.append((question, answer_question(question)))
+                history.append((question, answer_question(question, mode=mode)))
         except (ValueError, RuntimeError, OpenAIError) as error:
             st.error(str(error))
 
