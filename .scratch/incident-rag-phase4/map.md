@@ -1,0 +1,22 @@
+# Incident RAG Phase 4 issue map
+
+Spec: [spec.md](./spec.md). Docs-only phase on branch `phase4/docs`. Build 01 to 04 together on one integration branch (Bundle A, test first), then 05 (human in the loop), then 06.
+
+## Bundle A
+
+- [01: Add README consistency checks](./issues/01-readme-consistency-checks.md) (blocked by none)
+- [02: Restructure the README and add the architecture diagram](./issues/02-restructure-readme-and-architecture-diagram.md) (blocked by 01)
+- [03: Write the Evaluation results section from the committed records](./issues/03-evaluation-results-section.md) (blocked by 01)
+- [04: Write "What failed", "Tradeoffs" and "Scaling further"](./issues/04-what-failed-tradeoffs-and-scaling.md) (blocked by 01)
+
+## Gate (human in the loop)
+
+- [05: Capture UI screenshots (and an optional GIF) and embed them](./issues/05-ui-screenshots-and-optional-gif.md) (needs a Groq key; blocked by 02)
+
+## Final
+
+- [06: Final pass and Phase 4 acceptance report](./issues/06-final-pass-and-acceptance-report.md) (blocked by 02, 03, 04, 05)
+
+## Resolved
+
+None yet.
