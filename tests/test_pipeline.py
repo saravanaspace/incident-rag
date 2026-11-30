@@ -1,4 +1,9 @@
+import os
+import subprocess
+import sys
 from functools import partial
+from pathlib import Path
+from typing import Any, cast
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -309,6 +314,8 @@ def _clean_price_env(monkeypatch: MonkeyPatch) -> None:
         "OPENAI_OUTPUT_PRICE_PER_M",
     ):
         monkeypatch.delenv(name, raising=False)
+    # These tests drive a mocked vector collection; the default-mode test unsets this itself.
+    monkeypatch.setenv("RETRIEVAL_MODE", "vector")
 
 
 def test_cost_is_computed_from_reported_usage_and_configured_prices(
@@ -422,3 +429,169 @@ def test_generation_gives_up_after_the_configured_retries(monkeypatch: MonkeyPat
         pipeline.answer_question("How did the service recover?")
 
     assert transport.call_count == 2  # first attempt plus one retry
+
+
+# --- hybrid retrieval ------------------------------------------------------
+
+_HYBRID_VECTORS = {
+    "unseen words": [1.0, 0.0],
+    "zx9 timeout": [1.0, 0.0],
+}
+
+
+def _hybrid_index(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr(pipeline, "VECTOR_STORE_DIR", tmp_path / "chroma")
+    monkeypatch.setattr(pipeline, "_BM25_CACHE", {})
+    monkeypatch.setattr(pipeline, "embed", lambda texts: [_HYBRID_VECTORS[t] for t in texts])
+    collection = pipeline.open_collection(create=True)
+    rows = [  # six distinct sources so the vector top five cannot reach the last one
+        ("a", "database failover notes", [1.0, 0.0]),
+        ("b", "network failover notes", [0.99, 0.1]),
+        ("c", "storage failover notes", [0.98, 0.2]),
+        ("d", "cache failover notes", [0.97, 0.3]),
+        ("e", "queue failover notes", [0.96, 0.4]),
+        ("k", "error code ZX9 means the upstream timeout fired", [0.0, 1.0]),
+    ]
+    for name, text, vector in rows:
+        collection.add(
+            ids=[name],
+            documents=[text],
+            embeddings=cast(Any, [vector]),
+            metadatas=[
+                {"title": name, "company": name, "source_url": f"https://{name}.example/pm"}
+            ],
+        )
+
+
+def test_hybrid_finds_an_exact_keyword_the_vector_ranking_misses(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    _hybrid_index(tmp_path, monkeypatch)
+
+    vector = pipeline.retrieve("zx9 timeout", "vector")
+    hybrid = pipeline.retrieve("zx9 timeout", "hybrid")
+
+    assert len(vector) == len(hybrid) == pipeline.TOP_K
+    assert "https://k.example/pm" not in [c.citation.source_url for c in vector]
+    assert "https://k.example/pm" in [c.citation.source_url for c in hybrid]
+
+
+@pytest.mark.parametrize("replace_id", [False, True])
+def test_hybrid_refreshes_changed_chunks_without_a_count_change(
+    tmp_path: Path, monkeypatch: MonkeyPatch, replace_id: bool
+) -> None:
+    _hybrid_index(tmp_path, monkeypatch)
+    assert pipeline.retrieve("zx9 timeout", "hybrid")[0].citation.title == "k"
+    collection = pipeline.open_collection()
+    if replace_id:
+        collection.delete(ids=["k"])
+    collection.upsert(
+        ids=["new" if replace_id else "k"],
+        documents=["restarting the replacement service restores operation"],
+        embeddings=cast(Any, [[0.0, 1.0]]),
+        metadatas=[{
+            "title": "replacement",
+            "company": "replacement",
+            "source_url": "https://replacement.example/pm",
+        }],
+    )
+
+    chunks = pipeline.retrieve("zx9 timeout", "hybrid")
+
+    vector = pipeline.retrieve("zx9 timeout", "vector")
+    assert [c.citation for c in chunks] == [c.citation for c in vector]
+    assert all(c.citation.source_url != "https://k.example/pm" for c in chunks)
+
+
+def test_hybrid_ranking_is_repeatable_across_hash_seeds() -> None:
+    script = """
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import incident_rag.pipeline as pipeline
+
+with TemporaryDirectory() as directory:
+    pipeline.VECTOR_STORE_DIR = Path(directory) / "chroma"
+    pipeline.embed = lambda texts: [[1.0, 0.0] for text in texts]
+    collection = pipeline.open_collection(create=True)
+    counts = [(1, 1, 2), (2, 1, 1)]
+    for i, frequencies in enumerate(counts):
+        text = " ".join(word for word, count in zip(("alpha", "beta", "gamma"), frequencies)
+                        for _ in range(count))
+        collection.add(
+            ids=[str(i)], documents=[text], embeddings=[[1.0, 0.0]],
+            metadatas=[{"title": str(i), "company": "example",
+                        "source_url": f"https://example.com/{i}"}],
+        )
+    # Hold vector retrieval fixed so only keyword ordering can change.
+    with patch.object(type(collection), "query", return_value={
+        "ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]],
+    }):
+        chunks = pipeline.retrieve("alpha beta gamma", "hybrid")
+    print(json.dumps([(c.citation.source_url, c.score) for c in chunks]))
+"""
+    outputs = [
+        subprocess.run(
+            [sys.executable, "-c", script],
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            capture_output=True, text=True, check=True,
+        ).stdout
+        for seed in ("1", "2", "3", "11")
+    ]
+    assert all(output == outputs[0] for output in outputs)
+
+
+def test_hybrid_scores_are_fused_rank_scores_and_numbering_follows_retrieval_order(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    _hybrid_index(tmp_path, monkeypatch)
+
+    chunks = pipeline.retrieve("zx9 timeout", "hybrid")
+
+    # a: vector rank 1 only; k: vector rank 6 and BM25 rank 1.
+    expected = {"a": 1 / 61, "k": 1 / 66 + 1 / 61}
+    scores = {c.citation.title: c.score for c in chunks}
+    assert scores["a"] == pytest.approx(expected["a"])
+    assert scores["k"] == pytest.approx(expected["k"])
+    assert [c.score for c in chunks] == sorted((c.score for c in chunks), reverse=True)
+    assert [c.citation.number for c in chunks] == [1, 2, 3, 4, 5]
+    assert chunks[0].citation.title == "k"
+
+
+def test_hybrid_without_a_keyword_match_keeps_the_vector_order(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    _hybrid_index(tmp_path, monkeypatch)
+
+    hybrid = pipeline.retrieve("unseen words", "hybrid")
+    vector = pipeline.retrieve("unseen words", "vector")
+
+    assert [c.citation.title for c in hybrid] == [c.citation.title for c in vector]
+    assert hybrid[0].score == pytest.approx(1 / 61)
+
+
+def test_answer_question_passes_the_mode_to_retrieval_and_marks_the_result(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    _hybrid_index(tmp_path, monkeypatch)
+    monkeypatch.setattr(pipeline, "OpenAI", Mock(return_value=_client("Found [1].")))
+
+    result = pipeline.answer_question("zx9 timeout", mode="hybrid")
+
+    assert result.retrieval_mode == "hybrid"
+    assert result.citations[0].title == "k"
+
+
+def test_unknown_mode_is_rejected_and_the_default_comes_from_the_environment(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    with pytest.raises(ValueError, match="retrieval mode"):
+        pipeline.retrieve("q", "bm25")
+    monkeypatch.delenv("RETRIEVAL_MODE", raising=False)
+    assert pipeline.retrieval_mode() == "hybrid"
+    monkeypatch.setenv("RETRIEVAL_MODE", "vector")
+    assert pipeline.retrieval_mode() == "vector"
+    monkeypatch.setenv("RETRIEVAL_MODE", "nope")
+    with pytest.raises(ValueError, match="RETRIEVAL_MODE"):
+        pipeline.retrieval_mode()

@@ -8,7 +8,13 @@ from collections.abc import Sequence
 
 from openai import OpenAIError
 
-from incident_rag.pipeline import AnswerResult, answer_question, format_metrics
+from incident_rag.pipeline import (
+    RETRIEVAL_MODES,
+    AnswerResult,
+    answer_question,
+    format_metrics,
+    retrieval_mode,
+)
 
 
 def format_result(result: AnswerResult) -> str:
@@ -23,9 +29,14 @@ def format_result(result: AnswerResult) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("question", help="A question about the indexed postmortems")
+    parser.add_argument(
+        "--retrieval-mode",
+        choices=RETRIEVAL_MODES,
+        help="retrieval mode (default: $RETRIEVAL_MODE, else hybrid)",
+    )
     args = parser.parse_args(argv)
     try:
-        result = answer_question(args.question)
+        result = answer_question(args.question, mode=args.retrieval_mode or retrieval_mode())
     except (ValueError, RuntimeError, OpenAIError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

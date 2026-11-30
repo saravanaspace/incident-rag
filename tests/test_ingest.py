@@ -173,7 +173,7 @@ def test_ingested_chunks_are_retrievable_with_citations(
     )
     monkeypatch.setattr(pipeline, "OpenAI", Mock(return_value=client))
 
-    result = pipeline.answer_question("What restored service?")
+    result = pipeline.answer_question("What restored service?", mode="vector")
 
     assert result.abstained is False
     assert [(c.title, c.company, c.source_url) for c in result.citations] == [

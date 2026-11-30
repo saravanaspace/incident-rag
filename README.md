@@ -14,6 +14,7 @@ uv sync --group dev
 cp .env.example .env            # then put your Groq API key in .env (gitignored)
 make ingest                      # fetch, cache, chunk, embed and index the corpus
 make ask QUESTION="How did Cloudflare's leap second incident happen?"
+make ask QUESTION="..." ARGS="--retrieval-mode vector"   # hybrid (BM25 + vector) is the default
 make ui                          # Streamlit page with answer, sources, retrieved chunks
 make test                        # offline: pytest + strict mypy
 make hooks                       # once per clone: run `make test` before every push
@@ -25,11 +26,11 @@ make hooks                       # once per clone: run `make test` before every 
 | Command | What it does |
 | --- | --- |
 | `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without re-embedding, changed sources are replaced, and sources removed from the manifest are deleted. |
-| `make ask QUESTION="..."` | Answers one question and prints the answer and numbered sources, then latency (retrieval and generation separately) and an estimated cost. An abstention prints `Abstained: ...` with the same latency and cost line. Errors (no index, no credentials) print `error: ...` and exit 1. |
-| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores. The generation and vector-store clients are reused across questions. |
+| `make ask QUESTION="..." [ARGS=...]` | Answers one question and prints the answer and numbered sources, then latency (retrieval and generation separately) and an estimated cost. An abstention prints `Abstained: ...` with the same latency and cost line. `ARGS="--retrieval-mode vector"` selects the retrieval mode (default `hybrid`, or `RETRIEVAL_MODE`). Errors (no index, no credentials) print `error: ...` and exit 1. |
+| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. A "Retrieval mode" selector (default `hybrid`, or `RETRIEVAL_MODE`) switches between vector and hybrid retrieval. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores (see [Retrieval modes](#retrieval-modes)). The "Eval results" tab shows the latest `make eval` record: one table with a column per retrieval mode (retrieval metrics with question counts, answer-level metrics, and judge scores labelled "approximate" with their denominators and judge cost) and a per-question table with misses marked. The generation and vector-store clients are reused across questions. |
 | `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless 20–30 entries are valid. |
 | `make discover-corpus` | Proposes new candidates from Dan Luu's list (needs network). |
-| `make eval` | Validates the eval set, scores retrieval (hit rate, MRR), then runs every question through the answer function one call at a time within the rate limits and reports abstention rate, false-abstention rate, latency, cost and failed calls. Writes `data/eval-latest.json`; exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation; `ARGS=--validate-only` only validates. |
+| `make eval` | Validates the eval set, then runs **both retrieval modes** (`vector`, `hybrid`) over the same questions and prints them side by side: retrieval metrics (hit rate, MRR), then every question through the answer function one call at a time within the rate limits (abstention rate, false-abstention rate, latency, cost, failed calls) and the approximate judge scores. If both modes retrieve identical chunks in the same order for a question, its answer and judgement are reused (and count in both modes' cost and token totals). Writes `data/eval-latest.json` (a `modes` section per mode); exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation and judging for both modes (no API key needed); `ARGS=--fresh` discards saved progress and starts over; `ARGS="--modes vector"` runs one mode; `ARGS=--validate-only` only validates. The committed records are listed under [Evaluation results](#evaluation-results). |
 
 ## Configuration
 
@@ -46,6 +47,7 @@ make hooks                       # once per clone: run `make test` before every 
 | `JUDGE_INPUT_PRICE_PER_M` / `JUDGE_OUTPUT_PRICE_PER_M` | Judge prices, USD per million tokens (reported separately from answer cost) | `0.075` / `0.30` (default judge only) |
 | `OPENAI_INPUT_PRICE_PER_M` | USD per million input tokens, used for the cost estimate | `0.15` (default model only) |
 | `OPENAI_OUTPUT_PRICE_PER_M` | USD per million output tokens, used for the cost estimate | `0.60` (default model only) |
+| `RETRIEVAL_MODE` | Default retrieval mode for `ask` and `ui`: `vector` or `hybrid` (`make eval` always runs both unless `--modes` is given) | `hybrid` |
 | `EMBEDDING_MODEL` | Local [fastembed](https://github.com/qdrant/fastembed) embedding model | `BAAI/bge-small-en-v1.5` |
 
 `make eval` saves progress to `data/eval-progress.json` after each completed
@@ -54,6 +56,10 @@ index, models, prompts, prices, schema) is unchanged; otherwise it starts a new
 run and keeps the old progress. `make eval ARGS=--fresh` discards saved progress.
 It prints the maximum provider calls and estimated tokens and time up front.
 
+Shared answers retain judgement reuse after an interrupted eval resumes. Saved
+answers must match before a judgement is shared across modes; independently
+generated answers are judged separately.
+
 `make` loads `.env` automatically. Embeddings run locally (the model is
 downloaded once on first use), so `ingest` needs no API key.
 
@@ -61,9 +67,51 @@ The index records the embedding model it was built with. If you change
 `EMBEDDING_MODEL`, querying fails with a message telling you to delete
 `data/chroma/` and rerun `make ingest`.
 
-Retrieval settings are fixed for Phase 1: the five closest chunks from a cosine
-similarity index; documents are split into 1,000-character chunks with
-200 characters of overlap.
+Chunking and top-k are fixed: five chunks are returned; documents are split
+into 1,000-character chunks with 200 characters of overlap. The retrieval mode
+is the only swappable setting.
+
+### Retrieval modes
+
+- `vector`: the five closest chunks by cosine similarity. A chunk's
+  score is that similarity (higher is closer).
+- `hybrid` (default): BM25 over the stored chunk text (lowercase word splitting, built in
+  memory on first use and reused while chunk IDs, text and metadata are unchanged;
+  refreshed from the stored snapshot after index changes, even at the same chunk count;
+  no re-ingestion, no new store)
+  and the vector query each return their top 20 chunks, which are merged by
+  reciprocal rank fusion (`1 / (60 + rank)` summed over both rankings); the top
+  five are returned. It helps keyword-heavy questions (error codes, product names).
+
+**Hybrid scores are fused rank scores, not cosine similarities.** They are small
+(at most about 0.033, for a chunk ranked first by both rankings) and only order
+the chunks of one question; do not compare them with `vector` scores or across
+questions. The UI labels them "Fused rank score". In both modes citation numbers
+follow first retrieval and are shared by the prompt, CLI and UI.
+
+`hybrid` is the default because it raised hit rate in the retrieval-only
+comparison without lowering hit rate or MRR ([ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md)).
+Set `RETRIEVAL_MODE=vector` or pass `--retrieval-mode vector` for vector only.
+
+### Evaluation results
+
+All results rest on the 35-question eval set (`eval/eval_set.json`, sha256
+`e0525d2e…`; 25 answerable: 15 factual and 10 cross-document, plus 10
+unanswerable). That is a small sample.
+
+- **Baseline** (`eval/baselines/vector-baseline.json`): complete vector-only,
+  answer-level and judge run. Hit rate 0.96, MRR 0.93; cross-document 0.90 / 0.83;
+  9 of 10 unanswerable questions abstained, 3 of 25 answerable ones abstained falsely.
+- **Comparison** (`eval/baselines/comparison-retrieval-only.json`): complete
+  retrieval-only, both modes, same set. Hit rate 0.960 → 1.000 (vector → hybrid);
+  MRR 0.933 → 0.933 (hybrid varies by about ±0.02 between runs because Chroma's
+  approximate vector candidates differ per process); cross-document hit rate
+  0.90 → 1.00, source coverage 0.717 → 0.833.
+
+A complete two-mode answer-level and judge run was not finished (free-tier daily
+token budget), so hybrid's effect on answers is not yet measured. Judge scores
+are approximate and never decide the default. See
+[`docs/evidence/phase2-acceptance.md`](docs/evidence/phase2-acceptance.md).
 
 ## Data flow
 
@@ -121,7 +169,7 @@ uv run python -m incident_rag.discover --limit 24 --output data/corpus-candidate
 
 ## Manual smoke test
 
-Last verified 2026-11-30; see [`ui-walkthrough.png`](docs/evidence/ui-walkthrough.png).
+Last verified 2026-11-30; see [`ui-walkthrough.png`](docs/evidence/ui-walkthrough.png) and the Phase 2 screenshots in [`docs/evidence/`](docs/evidence/phase2-acceptance.md).
 
 Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in `.env`:
 
@@ -133,6 +181,8 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
    `Abstained: ...`.
 4. `make ui`, ask two unrelated questions, and confirm each answer is
    independent of the earlier one.
+5. `make eval ARGS=--retrieval-only` prints both modes side by side; the
+   "Eval results" tab shows the same rows.
 
 ## Project direction
 
@@ -142,9 +192,11 @@ with local documentation conventions in [`docs/agents/`](docs/agents/)
 `prompt.md` and the approved spec differ (for example, the license rule), the
 spec is the source of truth.
 
-Implementation is planned in phases: first the MVP (this phase), then retrieval
-evaluation with one measured improvement (`make eval`), followed by optional
-stretch goals. Evaluation results will be added when those features exist.
+Implementation is planned in phases: the MVP (Phase 1), then retrieval
+evaluation with one measured improvement (Phase 2: `make eval` and hybrid
+retrieval; spec in
+[`.scratch/incident-rag-phase2/spec.md`](.scratch/incident-rag-phase2/spec.md)),
+followed by optional stretch goals.
 
 Cost is an estimate from the provider-reported token usage and the prices above,
 not billing. The defaults are Groq's list price for `openai/gpt-oss-120b`

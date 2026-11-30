@@ -1,0 +1,979 @@
+{
+  "kind": "retrieval-only",
+  "status": "complete",
+  "timestamp": "2026-11-30T12:45:50+00:00",
+  "eval_set": {
+    "sha256": "e0525d2e4ead5d00bcc3e2cfa7008f1d4d7f8078efc893653ae2440ba3407bda",
+    "size": 35
+  },
+  "index": {
+    "collection": "postmortems",
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "chunks": 503
+  },
+  "settings": {
+    "top_k": 5,
+    "chunk_size": 1000,
+    "chunk_overlap": 200,
+    "candidate_pool": 20,
+    "rrf_k": 60
+  },
+  "modes": {
+    "vector": {
+      "mode": "vector",
+      "metrics": {
+        "answerable": 25,
+        "category_counts": {
+          "factual": 15,
+          "cross-document": 10
+        },
+        "overall": {
+          "hit_rate": 0.96,
+          "mrr": 0.9333333333333332
+        },
+        "factual": {
+          "hit_rate": 1.0,
+          "mrr": 1.0
+        },
+        "cross-document": {
+          "hit_rate": 0.9,
+          "mrr": 0.8333333333333333,
+          "source_coverage": 0.7166666666666666
+        },
+        "unanswerable": 10
+      },
+      "questions": [
+        {
+          "id": "f01",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://aws.amazon.com/message/2329B7/"
+          ],
+          "retrieved_sources": [
+            "https://aws.amazon.com/message/2329B7/",
+            "https://aws.amazon.com/message/101925/"
+          ]
+        },
+        {
+          "id": "f02",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://aws.amazon.com/message/101925/"
+          ],
+          "retrieved_sources": [
+            "https://aws.amazon.com/message/101925/",
+            "https://aws.amazon.com/message/2329B7/"
+          ]
+        },
+        {
+          "id": "f03",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890"
+          ],
+          "retrieved_sources": [
+            "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890"
+          ]
+        },
+        {
+          "id": "f04",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/"
+          ],
+          "retrieved_sources": [
+            "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/",
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/"
+          ]
+        },
+        {
+          "id": "f05",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/"
+          ],
+          "retrieved_sources": [
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/"
+          ]
+        },
+        {
+          "id": "f06",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"
+          ],
+          "retrieved_sources": [
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"
+          ]
+        },
+        {
+          "id": "f07",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://status.cloud.google.com/incident/compute/15056#5719570367119360"
+          ],
+          "retrieved_sources": [
+            "https://status.cloud.google.com/incident/compute/15056#5719570367119360"
+          ]
+        },
+        {
+          "id": "f08",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/"
+          ],
+          "retrieved_sources": [
+            "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/"
+          ]
+        },
+        {
+          "id": "f09",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://incident.io/blog/one-two-skip-a-few"
+          ],
+          "retrieved_sources": [
+            "https://incident.io/blog/one-two-skip-a-few"
+          ]
+        },
+        {
+          "id": "f10",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage"
+          ],
+          "retrieved_sources": [
+            "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage"
+          ]
+        },
+        {
+          "id": "f11",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/"
+          ],
+          "retrieved_sources": [
+            "https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/",
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/"
+          ]
+        },
+        {
+          "id": "f12",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem"
+          ],
+          "retrieved_sources": [
+            "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem",
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/",
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/"
+          ]
+        },
+        {
+          "id": "f13",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/"
+          ],
+          "retrieved_sources": [
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/",
+            "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage",
+            "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem"
+          ]
+        },
+        {
+          "id": "f14",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+          ],
+          "retrieved_sources": [
+            "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+          ]
+        },
+        {
+          "id": "f15",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md"
+          ],
+          "retrieved_sources": [
+            "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md"
+          ]
+        },
+        {
+          "id": "x01",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/",
+            "https://lkml.org/lkml/2009/1/2/373",
+            "https://lkml.org/lkml/2012/7/1/203"
+          ],
+          "retrieved_sources": [
+            "https://lkml.org/lkml/2012/7/1/203",
+            "https://lkml.org/lkml/2009/1/2/373",
+            "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/"
+          ]
+        },
+        {
+          "id": "x02",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://aws.amazon.com/message/2329B7/",
+            "https://aws.amazon.com/message/101925/"
+          ],
+          "retrieved_sources": [
+            "https://aws.amazon.com/message/2329B7/",
+            "https://aws.amazon.com/message/101925/",
+            "https://blog.pythonanywhere.com/189/"
+          ]
+        },
+        {
+          "id": "x03",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 0.6666666666666666,
+          "expected_sources": [
+            "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/",
+            "https://incident.io/blog/one-two-skip-a-few",
+            "https://incident.io/blog/database-performance"
+          ],
+          "retrieved_sources": [
+            "https://incident.io/blog/one-two-skip-a-few",
+            "https://aws.amazon.com/message/2329B7/",
+            "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/"
+          ]
+        },
+        {
+          "id": "x04",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem",
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/"
+          ],
+          "retrieved_sources": [
+            "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem",
+            "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage",
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2026-05/2026-05-19-chia-blockchain-2.7.1-security-release-post-mortem.md"
+          ]
+        },
+        {
+          "id": "x05",
+          "category": "cross-document",
+          "rank": 3,
+          "hit": true,
+          "coverage": 0.5,
+          "expected_sources": [
+            "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"
+          ],
+          "retrieved_sources": [
+            "https://blog.pythonanywhere.com/189/",
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307",
+            "https://aws.amazon.com/message/101925/",
+            "https://aws.amazon.com/message/2329B7/"
+          ]
+        },
+        {
+          "id": "x06",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/",
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/"
+          ],
+          "retrieved_sources": [
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/",
+            "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/"
+          ]
+        },
+        {
+          "id": "x07",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"
+          ],
+          "retrieved_sources": [
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307",
+            "https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/",
+            "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890",
+            "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+          ]
+        },
+        {
+          "id": "x08",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 0.5,
+          "expected_sources": [
+            "https://aws.amazon.com/message/2329B7/",
+            "https://status.cloud.google.com/incident/compute/15056#5719570367119360"
+          ],
+          "retrieved_sources": [
+            "https://aws.amazon.com/message/2329B7/"
+          ]
+        },
+        {
+          "id": "x09",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 0.5,
+          "expected_sources": [
+            "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2023-07/2023-07-21-unbound-CLVM-cost-restriction-on-mempool.md"
+          ],
+          "retrieved_sources": [
+            "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2025-09/2025-09-28-npm-supply-chain-attacks.md",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2024-03/2024-03-07-unfinished_blocks-different-foliage.md"
+          ]
+        },
+        {
+          "id": "x10",
+          "category": "cross-document",
+          "rank": null,
+          "hit": false,
+          "coverage": 0.0,
+          "expected_sources": [
+            "https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/",
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/"
+          ],
+          "retrieved_sources": [
+            "https://blog.pythonanywhere.com/189/",
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
+            "https://aws.amazon.com/message/2329B7/",
+            "https://aws.amazon.com/message/101925/"
+          ]
+        }
+      ],
+      "unanswerable": [
+        {
+          "id": "u01",
+          "retrieved_sources": [
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/",
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307",
+            "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890"
+          ]
+        },
+        {
+          "id": "u02",
+          "retrieved_sources": [
+            "https://blog.pythonanywhere.com/189/",
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2025-09/2025-09-28-npm-supply-chain-attacks.md",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307",
+            "https://status.cloud.google.com/incident/compute/15056#5719570367119360"
+          ]
+        },
+        {
+          "id": "u03",
+          "retrieved_sources": [
+            "https://aws.amazon.com/message/101925/",
+            "https://aws.amazon.com/message/2329B7/",
+            "https://blog.pythonanywhere.com/189/",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"
+          ]
+        },
+        {
+          "id": "u04",
+          "retrieved_sources": [
+            "https://blog.pythonanywhere.com/189/",
+            "https://status.cloud.google.com/incident/compute/15056#5719570367119360",
+            "https://aws.amazon.com/message/101925/",
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/"
+          ]
+        },
+        {
+          "id": "u05",
+          "retrieved_sources": [
+            "https://aws.amazon.com/message/101925/",
+            "https://aws.amazon.com/message/2329B7/"
+          ]
+        },
+        {
+          "id": "u06",
+          "retrieved_sources": [
+            "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+          ]
+        },
+        {
+          "id": "u07",
+          "retrieved_sources": [
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2025-09/2025-09-28-npm-supply-chain-attacks.md",
+            "https://aws.amazon.com/message/2329B7/",
+            "https://status.cloud.google.com/incident/compute/15056#5719570367119360"
+          ]
+        },
+        {
+          "id": "u08",
+          "retrieved_sources": [
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
+            "https://blog.pythonanywhere.com/189/",
+            "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890",
+            "https://incident.io/blog/database-performance",
+            "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage"
+          ]
+        },
+        {
+          "id": "u09",
+          "retrieved_sources": [
+            "https://incident.io/blog/database-performance",
+            "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/",
+            "https://blog.pythonanywhere.com/189/"
+          ]
+        },
+        {
+          "id": "u10",
+          "retrieved_sources": [
+            "https://incident.io/blog/one-two-skip-a-few",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2025-09/2025-09-28-npm-supply-chain-attacks.md",
+            "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/",
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/",
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/"
+          ]
+        }
+      ]
+    },
+    "hybrid": {
+      "mode": "hybrid",
+      "metrics": {
+        "answerable": 25,
+        "category_counts": {
+          "factual": 15,
+          "cross-document": 10
+        },
+        "overall": {
+          "hit_rate": 1.0,
+          "mrr": 0.9333333333333332
+        },
+        "factual": {
+          "hit_rate": 1.0,
+          "mrr": 1.0
+        },
+        "cross-document": {
+          "hit_rate": 1.0,
+          "mrr": 0.8333333333333333,
+          "source_coverage": 0.8333333333333333
+        },
+        "unanswerable": 10
+      },
+      "questions": [
+        {
+          "id": "f01",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://aws.amazon.com/message/2329B7/"
+          ],
+          "retrieved_sources": [
+            "https://aws.amazon.com/message/2329B7/",
+            "https://aws.amazon.com/message/101925/"
+          ]
+        },
+        {
+          "id": "f02",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://aws.amazon.com/message/101925/"
+          ],
+          "retrieved_sources": [
+            "https://aws.amazon.com/message/101925/"
+          ]
+        },
+        {
+          "id": "f03",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890"
+          ],
+          "retrieved_sources": [
+            "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890"
+          ]
+        },
+        {
+          "id": "f04",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/"
+          ],
+          "retrieved_sources": [
+            "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/"
+          ]
+        },
+        {
+          "id": "f05",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/"
+          ],
+          "retrieved_sources": [
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/"
+          ]
+        },
+        {
+          "id": "f06",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"
+          ],
+          "retrieved_sources": [
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"
+          ]
+        },
+        {
+          "id": "f07",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://status.cloud.google.com/incident/compute/15056#5719570367119360"
+          ],
+          "retrieved_sources": [
+            "https://status.cloud.google.com/incident/compute/15056#5719570367119360"
+          ]
+        },
+        {
+          "id": "f08",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/"
+          ],
+          "retrieved_sources": [
+            "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/",
+            "https://incident.io/blog/one-two-skip-a-few"
+          ]
+        },
+        {
+          "id": "f09",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://incident.io/blog/one-two-skip-a-few"
+          ],
+          "retrieved_sources": [
+            "https://incident.io/blog/one-two-skip-a-few",
+            "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage"
+          ]
+        },
+        {
+          "id": "f10",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage"
+          ],
+          "retrieved_sources": [
+            "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage"
+          ]
+        },
+        {
+          "id": "f11",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/"
+          ],
+          "retrieved_sources": [
+            "https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/"
+          ]
+        },
+        {
+          "id": "f12",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem"
+          ],
+          "retrieved_sources": [
+            "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem",
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/",
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/"
+          ]
+        },
+        {
+          "id": "f13",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/"
+          ],
+          "retrieved_sources": [
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/",
+            "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem"
+          ]
+        },
+        {
+          "id": "f14",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+          ],
+          "retrieved_sources": [
+            "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+          ]
+        },
+        {
+          "id": "f15",
+          "category": "factual",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md"
+          ],
+          "retrieved_sources": [
+            "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md"
+          ]
+        },
+        {
+          "id": "x01",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 0.6666666666666666,
+          "expected_sources": [
+            "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/",
+            "https://lkml.org/lkml/2009/1/2/373",
+            "https://lkml.org/lkml/2012/7/1/203"
+          ],
+          "retrieved_sources": [
+            "https://lkml.org/lkml/2012/7/1/203",
+            "https://lkml.org/lkml/2009/1/2/373",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"
+          ]
+        },
+        {
+          "id": "x02",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://aws.amazon.com/message/2329B7/",
+            "https://aws.amazon.com/message/101925/"
+          ],
+          "retrieved_sources": [
+            "https://aws.amazon.com/message/2329B7/",
+            "https://aws.amazon.com/message/101925/"
+          ]
+        },
+        {
+          "id": "x03",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 0.6666666666666666,
+          "expected_sources": [
+            "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/",
+            "https://incident.io/blog/one-two-skip-a-few",
+            "https://incident.io/blog/database-performance"
+          ],
+          "retrieved_sources": [
+            "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307",
+            "https://incident.io/blog/one-two-skip-a-few"
+          ]
+        },
+        {
+          "id": "x04",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem",
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/"
+          ],
+          "retrieved_sources": [
+            "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem",
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2026-05/2026-05-19-chia-blockchain-2.7.1-security-release-post-mortem.md"
+          ]
+        },
+        {
+          "id": "x05",
+          "category": "cross-document",
+          "rank": 2,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"
+          ],
+          "retrieved_sources": [
+            "https://blog.pythonanywhere.com/189/",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307",
+            "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890",
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/"
+          ]
+        },
+        {
+          "id": "x06",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/",
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/"
+          ],
+          "retrieved_sources": [
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/",
+            "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/"
+          ]
+        },
+        {
+          "id": "x07",
+          "category": "cross-document",
+          "rank": 3,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"
+          ],
+          "retrieved_sources": [
+            "https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/",
+            "https://blog.pythonanywhere.com/189/",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307",
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/",
+            "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+          ]
+        },
+        {
+          "id": "x08",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 1.0,
+          "expected_sources": [
+            "https://aws.amazon.com/message/2329B7/",
+            "https://status.cloud.google.com/incident/compute/15056#5719570367119360"
+          ],
+          "retrieved_sources": [
+            "https://aws.amazon.com/message/2329B7/",
+            "https://status.cloud.google.com/incident/compute/15056#5719570367119360"
+          ]
+        },
+        {
+          "id": "x09",
+          "category": "cross-document",
+          "rank": 1,
+          "hit": true,
+          "coverage": 0.5,
+          "expected_sources": [
+            "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2023-07/2023-07-21-unbound-CLVM-cost-restriction-on-mempool.md"
+          ],
+          "retrieved_sources": [
+            "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2024-03/2024-03-07-unfinished_blocks-different-foliage.md",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2025-09/2025-09-28-npm-supply-chain-attacks.md"
+          ]
+        },
+        {
+          "id": "x10",
+          "category": "cross-document",
+          "rank": 2,
+          "hit": true,
+          "coverage": 0.5,
+          "expected_sources": [
+            "https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/",
+            "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/"
+          ],
+          "retrieved_sources": [
+            "https://blog.pythonanywhere.com/189/",
+            "https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/",
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/"
+          ]
+        }
+      ],
+      "unanswerable": [
+        {
+          "id": "u01",
+          "retrieved_sources": [
+            "https://blog.cloudflare.com/todays-outage-post-mortem-82515/",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307",
+            "https://blog.pythonanywhere.com/189/"
+          ]
+        },
+        {
+          "id": "u02",
+          "retrieved_sources": [
+            "https://blog.pythonanywhere.com/189/",
+            "https://incident.io/blog/one-two-skip-a-few",
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2025-09/2025-09-28-npm-supply-chain-attacks.md"
+          ]
+        },
+        {
+          "id": "u03",
+          "retrieved_sources": [
+            "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307",
+            "https://aws.amazon.com/message/101925/"
+          ]
+        },
+        {
+          "id": "u04",
+          "retrieved_sources": [
+            "https://aws.amazon.com/message/101925/",
+            "https://blog.pythonanywhere.com/189/",
+            "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+          ]
+        },
+        {
+          "id": "u05",
+          "retrieved_sources": [
+            "https://aws.amazon.com/message/101925/",
+            "https://aws.amazon.com/message/2329B7/"
+          ]
+        },
+        {
+          "id": "u06",
+          "retrieved_sources": [
+            "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+          ]
+        },
+        {
+          "id": "u07",
+          "retrieved_sources": [
+            "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2025-09/2025-09-28-npm-supply-chain-attacks.md",
+            "https://aws.amazon.com/message/2329B7/",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307",
+            "https://blog.pythonanywhere.com/189/"
+          ]
+        },
+        {
+          "id": "u08",
+          "retrieved_sources": [
+            "https://incident.io/blog/database-performance",
+            "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890",
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"
+          ]
+        },
+        {
+          "id": "u09",
+          "retrieved_sources": [
+            "https://incident.io/blog/one-two-skip-a-few",
+            "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/",
+            "https://blog.pythonanywhere.com/189/",
+            "https://incident.io/blog/database-performance"
+          ]
+        },
+        {
+          "id": "u10",
+          "retrieved_sources": [
+            "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307",
+            "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage",
+            "https://incident.io/blog/one-two-skip-a-few",
+            "https://blog.pythonanywhere.com/189/",
+            "https://github.com/Chia-Network/post-mortem/blob/main/2025-09/2025-09-28-npm-supply-chain-attacks.md"
+          ]
+        }
+      ]
+    }
+  }
+}

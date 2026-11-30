@@ -15,11 +15,11 @@ from pathlib import Path
 from typing import Any
 
 from incident_rag.corpus import load_manifest
-from incident_rag import eval_progress, judge as judge_mod, pacing, pipeline
+from incident_rag import eval_progress, eval_results, judge as judge_mod, pacing, pipeline
 from incident_rag.paths import DATA_DIR, PROJECT_ROOT
 
 EVAL_SET_PATH = PROJECT_ROOT / "eval" / "eval_set.json"
-RESULTS_PATH = DATA_DIR / "eval-latest.json"
+RESULTS_PATH = eval_results.RESULTS_PATH
 PROGRESS_PATH = DATA_DIR / "eval-progress.json"
 RESULT_SCHEMA_VERSION = 2
 # Rough allowances for output and the judged answer, which the characters/4 estimate omits.
@@ -148,6 +148,16 @@ def _category_metrics(rows: Sequence[dict[str, Any]], coverage: bool = False) ->
     return metrics
 
 
+def _settings() -> dict[str, Any]:
+    return {
+        "top_k": pipeline.TOP_K,
+        "chunk_size": pipeline.CHUNK_SIZE,
+        "chunk_overlap": pipeline.CHUNK_OVERLAP,
+        "candidate_pool": pipeline.CANDIDATE_POOL,
+        "rrf_k": pipeline.RRF_K,
+    }
+
+
 def run_retrieval_eval(
     questions: Sequence[EvalQuestion],
     *,
@@ -201,11 +211,7 @@ def run_retrieval_eval(
         },
         "index": pipeline.index_identity(),
         "mode": mode,
-        "settings": {
-            "top_k": pipeline.TOP_K,
-            "chunk_size": pipeline.CHUNK_SIZE,
-            "chunk_overlap": pipeline.CHUNK_OVERLAP,
-        },
+        "settings": _settings(),
         "metrics": metrics,
         "questions": rows,
         "unanswerable": unanswerable,
@@ -216,32 +222,36 @@ def run_retrieval_eval(
     return results
 
 
+def _combine(per_mode: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Merge per-mode retrieval results into one record with a `modes` section."""
+    shared = {
+        k: v for k, v in per_mode[0].items() if k not in ("mode", "metrics", "questions", "unanswerable")
+    }
+    shared["modes"] = {
+        r["mode"]: {k: r[k] for k in ("mode", "metrics", "questions", "unanswerable")}
+        for r in per_mode
+    }
+    return shared
+
+
+def run_retrieval_comparison(
+    questions: Sequence[EvalQuestion],
+    *,
+    eval_path: Path = EVAL_SET_PATH,
+    results_path: Path | None = None,
+    modes: Sequence[str] = pipeline.RETRIEVAL_MODES,
+    retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] = pipeline.retrieve,
+) -> dict[str, Any]:
+    """Score the Retrieval step of every mode over the same questions; generation never runs."""
+    results = _combine(
+        [run_retrieval_eval(questions, eval_path=eval_path, mode=m, retrieve=retrieve) for m in modes]
+    )
+    _write(results, results_path)
+    return results
+
+
 def _pct(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.3f}"
-
-
-def format_retrieval_report(results: dict[str, Any]) -> str:
-    metrics = results["metrics"]
-    counts = metrics["category_counts"]
-    lines = [
-        f"Retrieval-only eval (mode: {results['mode']}, top {results['settings']['top_k']})",
-        f"Answerable: {metrics['answerable']} "
-        + ", ".join(f"{k}: {v}" for k, v in counts.items())
-        + f"; unanswerable (excluded): {metrics['unanswerable']}",
-    ]
-    for label, key in (("overall", "overall"), ("factual", "factual"),
-                       ("cross-document", "cross-document")):
-        m = metrics[key]
-        line = f"  {label}: hit rate {_pct(m['hit_rate'])}, MRR {_pct(m['mrr'])}"
-        if "source_coverage" in m:
-            line += f", source coverage {_pct(m['source_coverage'])}"
-        lines.append(line)
-    lines.append("Per question (rank of first expected source):")
-    for r in results["questions"]:
-        rank = f"rank {r['rank']}" if r["hit"] else "MISS"
-        lines.append(f"  {r['id']}: {rank}")
-        lines += [f"      {s}" for s in r["retrieved_sources"]]
-    return "\n".join(lines)
 
 
 DAILY_BUDGET_MESSAGE = (
@@ -306,19 +316,15 @@ def _text_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-def _run_configuration(eval_path: Path, mode: str) -> dict[str, Any]:
+def _run_configuration(eval_path: Path, modes: Sequence[str]) -> dict[str, Any]:
     generation = pipeline.generation_model()
     judge_name = judge_mod.judge_model()
     return {
         "eval_set": hashlib.sha256(eval_path.read_bytes()).hexdigest(),
         "manifest": _manifest_hash(),
         "index": pipeline.index_identity(),
-        "modes": [mode],
-        "settings": {
-            "top_k": pipeline.TOP_K,
-            "chunk_size": pipeline.CHUNK_SIZE,
-            "chunk_overlap": pipeline.CHUNK_OVERLAP,
-        },
+        "modes": list(modes),
+        "settings": _settings(),
         "models": {"generation": generation, "judge": judge_name},
         "prompts": {
             "generation": _text_hash(pipeline.SYSTEM_PROMPT),
@@ -339,32 +345,55 @@ def _run_configuration(eval_path: Path, mode: str) -> dict[str, Any]:
     }
 
 
+def _same_retrieval(
+    a: Sequence[pipeline.RetrievedChunk], b: Sequence[pipeline.RetrievedChunk]
+) -> bool:
+    """Same chunks in the same order; scores differ by mode and do not matter here."""
+    return [(c.text, c.citation.source_url) for c in a] == [
+        (c.text, c.citation.source_url) for c in b
+    ]
+
+
+Retrieved = dict[tuple[str, str], Sequence[pipeline.RetrievedChunk]]
+
+
+def _shared_with(retrieved: Retrieved, earlier: Sequence[str], mode: str, text: str) -> str | None:
+    """The earlier mode that retrieved exactly the same chunks for this question, if any."""
+    return next(
+        (e for e in earlier if _same_retrieval(retrieved[e, text], retrieved[mode, text])), None
+    )
+
+
 def _plan_load(
     questions: Sequence[EvalQuestion],
-    retrieved: dict[str, Sequence[pipeline.RetrievedChunk]],
+    retrieved: Retrieved,
     store: eval_progress.ProgressStore,
-    mode: str,
+    modes: Sequence[str],
     pacer: pacing.Pacer,
     judge_pacer: pacing.Pacer,
 ) -> list[str]:
     """Describe the worst-case remaining load before any provider call is made."""
     answer_calls = judge_calls = answer_tokens = judge_tokens = 0
-    for question in questions:
-        chunks = list(retrieved.get(question.question, ()))
-        evidence = pipeline._format_evidence(chunks)
-        saved = store.get(mode, "answers", question.id)
-        if saved is None:
-            answer_calls += 1
-            answer_tokens += pacing.estimate_tokens(
-                pipeline.SYSTEM_PROMPT, question.question, evidence
-            ) + ANSWER_OUTPUT_ALLOWANCE
-        if (saved is None or not saved["abstained"]) and not store.get(
-            mode, "judgements", question.id
-        ):
-            judge_calls += 1
-            judge_tokens += pacing.estimate_tokens(
-                judge_mod.JUDGE_PROMPT, question.question, evidence
-            ) + ANSWER_OUTPUT_ALLOWANCE + JUDGE_ANSWER_ALLOWANCE
+    for index, mode in enumerate(modes):
+        for question in questions:
+            saved = store.get(mode, "answers", question.id)
+            shared = _shared_with(retrieved, modes[:index], mode, question.question)
+            if shared and (saved is None or saved == store.get(shared, "answers", question.id)):
+                continue  # an earlier mode's answer and judgement are reused
+            chunks = list(retrieved.get((mode, question.question), ()))
+            evidence = pipeline._format_evidence(chunks)
+            if saved is None:
+                answer_calls += 1
+                answer_tokens += pacing.estimate_tokens(
+                    pipeline.SYSTEM_PROMPT, question.question, evidence
+                ) + ANSWER_OUTPUT_ALLOWANCE
+            if (saved is None or not saved["abstained"]) and not store.get(
+                mode, "judgements", question.id
+            ):
+                judge_calls += 1
+                judge_tokens += pacing.estimate_tokens(
+                    judge_mod.JUDGE_PROMPT, question.question, evidence
+                ) + ANSWER_OUTPUT_ALLOWANCE + JUDGE_ANSWER_ALLOWANCE
     calls, tokens = answer_calls + judge_calls, answer_tokens + judge_tokens
     minutes = max(calls / pacer.requests_per_minute, tokens / pacer.tokens_per_minute)
     lines = [
@@ -388,22 +417,23 @@ def run_answer_eval(
     results_path: Path | None = None,
     progress_path: Path | None = None,
     fresh: bool = False,
-    mode: str = pipeline.DEFAULT_RETRIEVAL_MODE,
+    modes: Sequence[str] = (pipeline.DEFAULT_RETRIEVAL_MODE,),
     retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] = pipeline.retrieve,
-    answer: Callable[[str], pipeline.AnswerResult] | None = None,
+    answer: Callable[[str, str], pipeline.AnswerResult] | None = None,
     judge: Callable[..., judge_mod.JudgeResult] | None = None,
     pacer: pacing.Pacer | None = None,
     judge_pacer: pacing.Pacer | None = None,
     announce: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Run retrieval scoring, answer every question, then judge non-abstained answers.
+    """Run retrieval scoring, answer every question, then judge non-abstained answers, per mode.
 
     Completed stages are saved per question; a rerun with the same configuration fingerprint
-    reuses them instead of repeating provider calls.
+    reuses them instead of repeating provider calls. When a later mode retrieves the same
+    chunks in the same order as an earlier one, that answer and judgement are reused.
     """
-    answer = answer or pipeline.answer_question
+    answer = answer or (lambda text, mode: pipeline.answer_question(text, mode=mode))
     judge = judge or judge_mod.judge_answer
-    configuration = _run_configuration(eval_path, mode)
+    configuration = _run_configuration(eval_path, modes)
     models = configuration["models"]
     store = eval_progress.ProgressStore(
         progress_path, eval_progress.fingerprint(configuration), fresh=fresh
@@ -416,137 +446,195 @@ def run_answer_eval(
         judge_pacer = judge_pacer or pacing.Pacer.from_env()
         judge_pacer.add_used(store.tokens_used_today(models["judge"]))
 
-    retrieved: dict[str, Sequence[pipeline.RetrievedChunk]] = {}
+    retrieved: Retrieved = {}
 
     def recording_retrieve(text: str, retrieval_mode: str) -> Sequence[pipeline.RetrievedChunk]:
         saved = store.get(retrieval_mode, "retrieval", text)
         if saved is not None:
-            retrieved[text] = [eval_progress.chunk_from_dict(c) for c in saved["chunks"]]
+            chunks = [eval_progress.chunk_from_dict(c) for c in saved["chunks"]]
         else:
-            retrieved[text] = retrieve(text, retrieval_mode)
+            chunks = list(retrieve(text, retrieval_mode))
             store.put(
                 retrieval_mode,
                 "retrieval",
                 text,
-                {"chunks": [eval_progress.chunk_to_dict(c) for c in retrieved[text]]},
+                {"chunks": [eval_progress.chunk_to_dict(c) for c in chunks]},
             )
-        return retrieved[text]
+        retrieved[retrieval_mode, text] = chunks
+        return chunks
 
-    results = run_retrieval_eval(
-        questions, eval_path=eval_path, mode=mode, retrieve=recording_retrieve
-    )
+    retrieval_results = [
+        run_retrieval_eval(questions, eval_path=eval_path, mode=m, retrieve=recording_retrieve)
+        for m in modes
+    ]
     if announce:
-        for line in _plan_load(questions, retrieved, store, mode, pacer, judge_pacer):
+        for line in _plan_load(questions, retrieved, store, modes, pacer, judge_pacer):
             announce(line)
 
     def spend(p: pacing.Pacer, model: str, before: int, tokens: int | None) -> None:
         p.record(tokens)
         store.add_tokens(model, p.tokens_used - before)
 
-    rows: list[dict[str, Any]] = []
-    judge_rows: list[dict[str, Any]] = []
-    failures: list[dict[str, str]] = []
-    judge_failures: list[dict[str, str]] = []
-    not_run: list[dict[str, str]] = []
-    judge_not_run: list[dict[str, str]] = []
-    stop_reason: str | None = None
-    judge_stop_reason: str | None = None
-    non_abstained = answers_reused = judgements_reused = 0
-    for question in questions:
-        base = {"id": question.id, "category": question.category.value}
-        evidence = pipeline._format_evidence(list(retrieved.get(question.question, ())))
-        saved_answer = store.get(mode, "answers", question.id)
-        if saved_answer is not None:
-            result = eval_progress.answer_from_dict(saved_answer)
-            answers_reused += 1
-        else:
-            if stop_reason:
-                not_run.append(base)
-                continue
-            estimate = pacing.estimate_tokens(pipeline.SYSTEM_PROMPT, question.question, evidence)
-            if pacer.budget_reached(estimate):
-                stop_reason = "daily token budget reached"
-                not_run.append(base)
-                continue
-            pacer.wait_for(estimate)
-            before = pacer.tokens_used
-            try:
-                result = answer(question.question)
-            except Exception as error:  # a provider failure must not abort the run
-                spend(pacer, models["generation"], before, None)
-                failures.append(
-                    {**base, "stage": "answer", "error": f"{type(error).__name__}: {error}"}
-                )
-                rows.append({**base, "status": "failed"})
-                continue
-            spend(pacer, models["generation"], before, result.total_tokens)
-            store.put(mode, "answers", question.id, eval_progress.answer_to_dict(result))
-        rows.append(
-            {
-                **base,
-                "status": "ok",
-                "abstained": result.abstained,
-                "latency_seconds": result.latency_seconds,
-                "cost_usd": result.cost_usd,
-                "tokens": result.total_tokens,
-            }
-        )
-        if result.abstained:
-            continue
-        non_abstained += 1
+    reused = {"answers": 0, "judgements": 0, "shared_answers": 0, "shared_judgements": 0}
 
-        saved_judgement = store.get(mode, "judgements", question.id)
-        if saved_judgement is not None:
-            scores = saved_judgement
-            judgements_reused += 1
-        else:
-            if judge_stop_reason:
-                judge_not_run.append(base)
-                continue
-            estimate = pacing.estimate_tokens(
-                judge_mod.JUDGE_PROMPT, question.question, result.answer, evidence
+    def run_mode(mode: str, earlier: Sequence[str]) -> dict[str, Any]:
+        rows: list[dict[str, Any]] = []
+        judge_rows: list[dict[str, Any]] = []
+        failures: list[dict[str, str]] = []
+        judge_failures: list[dict[str, str]] = []
+        not_run: list[dict[str, str]] = []
+        judge_not_run: list[dict[str, str]] = []
+        stop_reason: str | None = None
+        judge_stop_reason: str | None = None
+        non_abstained = 0
+        for question in questions:
+            base = {"id": question.id, "category": question.category.value}
+            evidence = pipeline._format_evidence(list(retrieved[mode, question.question]))
+            shared = _shared_with(retrieved, earlier, mode, question.question)
+            saved_answer = store.get(mode, "answers", question.id)
+            if saved_answer is None and shared:
+                saved_answer = store.get(shared, "answers", question.id)
+                if saved_answer is not None:
+                    store.put(mode, "answers", question.id, saved_answer)
+                    reused["shared_answers"] += 1
+            elif saved_answer is not None:
+                reused["answers"] += 1
+            answer_shared = (
+                saved_answer is not None
+                and shared is not None
+                and saved_answer == store.get(shared, "answers", question.id)
             )
-            if judge_pacer.budget_reached(estimate):
-                judge_stop_reason = "daily token budget reached"
-                judge_not_run.append(base)
-                continue
-            judge_pacer.wait_for(estimate)
-            before = judge_pacer.tokens_used
-            try:
-                judged = judge(
-                    question.question,
-                    result.answer,
-                    question.expected_sources,
-                    result.retrieved_chunks,
+            if saved_answer is not None:
+                result = eval_progress.answer_from_dict(saved_answer)
+            else:
+                if stop_reason:
+                    not_run.append(base)
+                    continue
+                estimate = pacing.estimate_tokens(
+                    pipeline.SYSTEM_PROMPT, question.question, evidence
                 )
-            except Exception as error:  # a failed or invalid judgement excludes only judge metrics
-                spend(judge_pacer, models["judge"], before, getattr(error, "tokens", None))
-                judge_failures.append(
-                    {**base, "stage": "judge", "error": f"{type(error).__name__}: {error}"}
-                )
-                judge_rows.append({**base, "status": "failed"})
+                if pacer.budget_reached(estimate):
+                    stop_reason = "daily token budget reached"
+                    not_run.append(base)
+                    continue
+                pacer.wait_for(estimate)
+                before = pacer.tokens_used
+                try:
+                    result = answer(question.question, mode)
+                except Exception as error:  # a provider failure must not abort the run
+                    spend(pacer, models["generation"], before, None)
+                    failures.append(
+                        {**base, "stage": "answer", "error": f"{type(error).__name__}: {error}"}
+                    )
+                    rows.append({**base, "status": "failed"})
+                    continue
+                spend(pacer, models["generation"], before, result.total_tokens)
+                store.put(mode, "answers", question.id, eval_progress.answer_to_dict(result))
+            rows.append(
+                {
+                    **base,
+                    "status": "ok",
+                    "abstained": result.abstained,
+                    "latency_seconds": result.latency_seconds,
+                    "cost_usd": result.cost_usd,
+                    "tokens": result.total_tokens,
+                }
+            )
+            if result.abstained:
                 continue
-            spend(judge_pacer, models["judge"], before, judged.tokens)
-            scores = {
-                "correctness": judged.correctness,
-                "faithfulness": judged.faithfulness,
-                "cost_usd": judged.cost_usd,
-                "tokens": judged.tokens,
-            }
-            store.put(mode, "judgements", question.id, scores)
-        judge_rows.append(
-            {
-                **base,
-                "status": "ok",
-                **scores,
-                # An answer to an unanswerable question cannot be correct.
-                "correctness": 0
-                if question.category is Category.UNANSWERABLE
-                else scores["correctness"],
-            }
-        )
+            non_abstained += 1
 
-    incomplete = bool(failures or not_run or judge_failures or judge_not_run)
+            saved_judgement = store.get(mode, "judgements", question.id)
+            if saved_judgement is None and shared and answer_shared:
+                saved_judgement = store.get(shared, "judgements", question.id)
+                if saved_judgement is not None:
+                    store.put(mode, "judgements", question.id, saved_judgement)
+                    reused["shared_judgements"] += 1
+            elif saved_judgement is not None:
+                reused["judgements"] += 1
+            if saved_judgement is not None:
+                scores = saved_judgement
+            else:
+                if judge_stop_reason:
+                    judge_not_run.append(base)
+                    continue
+                estimate = pacing.estimate_tokens(
+                    judge_mod.JUDGE_PROMPT, question.question, result.answer, evidence
+                )
+                if judge_pacer.budget_reached(estimate):
+                    judge_stop_reason = "daily token budget reached"
+                    judge_not_run.append(base)
+                    continue
+                judge_pacer.wait_for(estimate)
+                before = judge_pacer.tokens_used
+                try:
+                    judged = judge(
+                        question.question,
+                        result.answer,
+                        question.expected_sources,
+                        result.retrieved_chunks,
+                    )
+                except Exception as error:  # a failed judgement excludes only judge metrics
+                    spend(judge_pacer, models["judge"], before, getattr(error, "tokens", None))
+                    judge_failures.append(
+                        {**base, "stage": "judge", "error": f"{type(error).__name__}: {error}"}
+                    )
+                    judge_rows.append({**base, "status": "failed"})
+                    continue
+                spend(judge_pacer, models["judge"], before, judged.tokens)
+                scores = {
+                    "correctness": judged.correctness,
+                    "faithfulness": judged.faithfulness,
+                    "cost_usd": judged.cost_usd,
+                    "tokens": judged.tokens,
+                }
+                store.put(mode, "judgements", question.id, scores)
+            judge_rows.append(
+                {
+                    **base,
+                    "status": "ok",
+                    **scores,
+                    # An answer to an unanswerable question cannot be correct.
+                    "correctness": 0
+                    if question.category is Category.UNANSWERABLE
+                    else scores["correctness"],
+                }
+            )
+        return {
+            "answers": {
+                "metrics": _answer_metrics(rows, len(failures)),
+                "questions": rows,
+                "failures": failures,
+                "not_run": not_run,
+                "stop_reason": stop_reason,
+                "message": DAILY_BUDGET_MESSAGE if stop_reason else None,
+                "limits": {
+                    "requests_per_minute": pacer.requests_per_minute,
+                    "tokens_per_minute": pacer.tokens_per_minute,
+                    "daily_token_budget": pacer.daily_token_budget,
+                },
+            },
+            "judge": {
+                "label": "approximate",
+                "model": models["judge"],
+                "metrics": _judge_metrics(judge_rows, len(judge_failures), non_abstained),
+                "questions": judge_rows,
+                "failures": judge_failures,
+                "not_run": judge_not_run,
+                "stop_reason": judge_stop_reason,
+                "message": DAILY_BUDGET_MESSAGE if judge_stop_reason else None,
+            },
+        }
+
+    results = _combine(retrieval_results)
+    for index, mode in enumerate(modes):
+        results["modes"][mode].update(run_mode(mode, modes[:index]))
+    incomplete = any(
+        body[section][key]
+        for body in results["modes"].values()
+        for section in ("answers", "judge")
+        for key in ("failures", "not_run")
+    )
     results["kind"] = "answer-level"
     results["status"] = "incomplete" if incomplete else "complete"
     results["models"] = models
@@ -554,84 +642,68 @@ def run_answer_eval(
     results["schema_version"] = RESULT_SCHEMA_VERSION
     results["resume"] = {
         "resumed": store.resumed,
-        "answers_reused": answers_reused,
-        "judgements_reused": judgements_reused,
+        "answers_reused": reused["answers"],
+        "judgements_reused": reused["judgements"],
+        "answers_shared_across_modes": reused["shared_answers"],
+        "judgements_shared_across_modes": reused["shared_judgements"],
     }
-    results["answers"] = {
-        "metrics": _answer_metrics(rows, len(failures)),
-        "questions": rows,
-        "failures": failures,
-        "not_run": not_run,
-        "stop_reason": stop_reason,
-        "message": DAILY_BUDGET_MESSAGE if stop_reason else None,
-        "limits": {
-            "requests_per_minute": pacer.requests_per_minute,
-            "tokens_per_minute": pacer.tokens_per_minute,
-            "daily_token_budget": pacer.daily_token_budget,
-        },
-    }
-    results["judge"] = {
-        "label": "approximate",
-        "model": models["judge"],
-        "metrics": _judge_metrics(judge_rows, len(judge_failures), non_abstained),
-        "questions": judge_rows,
-        "failures": judge_failures,
-        "not_run": judge_not_run,
-        "stop_reason": judge_stop_reason,
-        "message": DAILY_BUDGET_MESSAGE if judge_stop_reason else None,
-    }
-    if results_path is not None:
-        results_path.parent.mkdir(parents=True, exist_ok=True)
-        results_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    _write(results, results_path)
     return results
 
 
-def format_answer_report(results: dict[str, Any]) -> str:
-    answers = results["answers"]
-    m = answers["metrics"]
-    latency, cost = m["latency_seconds"], m["cost_usd"]
-    lines = [format_retrieval_report(results), ""]
+def _write(results: dict[str, Any], path: Path | None) -> None:
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+
+
+def _table(rows: Sequence[dict[str, str]]) -> list[str]:
+    if not rows:
+        return []
+    columns = list(rows[0])
+    widths = [max(len(r[c]) for r in [{c: c for c in columns}, *rows]) for c in columns]
+    return [
+        "  " + "  ".join(r[c].ljust(w) for c, w in zip(columns, widths)).rstrip()
+        for r in [{c: c for c in columns}, *rows]
+    ]
+
+
+def format_comparison_report(results: dict[str, Any]) -> str:
+    """Modes side by side in the terminal; the Eval results tab shows the same rows."""
+    loaded = eval_results.parse_results(results)
+    lines = [
+        f"Eval ({', '.join(loaded.modes)}; top {results['settings']['top_k']}; "
+        f"{results['eval_set']['size']} questions)"
+    ]
     if results["status"] != "complete":
         lines.append("Status: INCOMPLETE — do not read these results as a full run.")
-    lines += [
-        "Answer-level eval:",
-        f"  Abstention rate (unanswerable, n={m['unanswerable']['count']}): "
-        f"{_pct(m['unanswerable']['abstention_rate'])}",
-        f"  False-abstention rate (answerable, n={m['answerable']['count']}): "
-        f"{_pct(m['answerable']['false_abstention_rate'])}",
-        f"  Latency: mean {_pct(latency['mean'])} s, max {_pct(latency['max'])} s",
-        f"  Estimated cost: ${cost['total']:.6f} ({cost['unknown']} answers without a price)",
-        f"  Tokens used: {m['tokens']}",
-        f"Failed calls: {m['failed']}",
-    ]
-    lines += [f"  {f['id']} ({f['stage']}): {f['error']}" for f in answers["failures"]]
-    if answers["not_run"]:
-        lines.append(f"Not run: {', '.join(q['id'] for q in answers['not_run'])}")
-    if answers["message"]:
-        lines.append(answers["message"])
-    judge = results["judge"]
-    jm = judge["metrics"]
-    lines += [
-        "",
-        f"Judge ({judge['model']}; approximate, not ground truth):",
-        f"  Correctness mean 0-2 (approximate): {_pct(jm['correctness_mean'])} "
-        f"(n={jm['judged']} of {jm['non_abstained']} non-abstained)",
-        f"  Faithfulness mean 0-2 (approximate): {_pct(jm['faithfulness_mean'])} "
-        f"(n={jm['judged']} of {jm['non_abstained']} non-abstained)",
-        f"  Judge cost: ${jm['cost_usd']['total']:.6f} "
-        f"({jm['cost_usd']['unknown']} without a price); judge tokens: {jm['tokens']}",
-        f"Judge failures: {jm['failed']}",
-    ]
-    lines += [f"  {f['id']} ({f['stage']}): {f['error']}" for f in judge["failures"]]
-    if judge["not_run"]:
-        lines.append(f"Judge not run: {', '.join(q['id'] for q in judge['not_run'])}")
-    if judge["message"]:
-        lines.append(judge["message"])
-    resume = results["resume"]
-    if resume["resumed"]:
+    lines += _table(eval_results.comparison_rows(loaded))
+    if "hybrid" in loaded.modes:
+        lines.append("Hybrid chunk scores are fused rank scores, not cosine similarities.")
+    for mode, body in results["modes"].items():
+        for section, label in (("answers", "Failed calls"), ("judge", "Judge failures")):
+            failed = body.get(section, {}).get("failures", [])
+            lines.append(f"[{mode}] {label}: {len(failed)}")
+            lines += [f"  {f['id']} ({f['stage']}): {f['error']}" for f in failed]
+            for key, text in (("not_run", "not run"),):
+                missed = body.get(section, {}).get(key, [])
+                if missed:
+                    lines.append(f"  {section} {text}: {', '.join(q['id'] for q in missed)}")
+            if body.get(section, {}).get("message"):
+                lines.append(f"  {body[section]['message']}")
+    lines.append("Per question (rank of first expected source):")
+    lines += _table(eval_results.question_rows(loaded))
+    resume = results.get("resume")
+    if resume and resume["resumed"]:
         lines.append(
             f"Resumed saved progress: {resume['answers_reused']} answers and "
             f"{resume['judgements_reused']} judgements reused."
+        )
+    if resume and resume.get("answers_shared_across_modes"):
+        lines.append(
+            f"Identical retrievals shared across modes: {resume['answers_shared_across_modes']} "
+            f"answers, {resume['judgements_shared_across_modes']} judgements. Shared answers count "
+            "in every mode's cost and token totals."
         )
     return "\n".join(lines)
 
@@ -650,7 +722,15 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
     parser.add_argument(
         "--fresh", action="store_true", help="discard saved eval progress before running"
     )
+    parser.add_argument(
+        "--modes",
+        nargs="+",
+        choices=pipeline.RETRIEVAL_MODES,
+        default=list(pipeline.RETRIEVAL_MODES),
+        help="retrieval modes to compare (default: all)",
+    )
     args = parser.parse_args(argv)
+    modes = list(dict.fromkeys(args.modes))
     try:
         questions = load_eval_set(args.path, known_sources)
     except EvalSetError as error:
@@ -661,13 +741,13 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
         return 0
     if args.retrieval_only:
         try:
-            results = run_retrieval_eval(
-                questions, eval_path=args.path, results_path=RESULTS_PATH
+            results = run_retrieval_comparison(
+                questions, eval_path=args.path, results_path=RESULTS_PATH, modes=modes
             )
         except pipeline.IndexNotReadyError as error:
             print(error, file=sys.stderr)
             return 1
-        print(format_retrieval_report(results))
+        print(format_comparison_report(results))
         print(f"Results written to {RESULTS_PATH}")
         return 0
     try:
@@ -677,12 +757,13 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
             results_path=RESULTS_PATH,
             progress_path=PROGRESS_PATH,
             fresh=args.fresh,
+            modes=modes,
             announce=print,
         )
     except pipeline.IndexNotReadyError as error:
         print(error, file=sys.stderr)
         return 1
-    print(format_answer_report(results))
+    print(format_comparison_report(results))
     print(f"Results written to {RESULTS_PATH}")
     return 0 if results["status"] == "complete" else 2
 

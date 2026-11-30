@@ -43,3 +43,18 @@ def test_issue_maps_link_every_issue_file() -> None:
             problems.append(f"{issue.name}: not linked from {map_file.name}")
 
     assert not problems, "\n".join(problems)
+
+
+def _dry_run(*arguments: str) -> str:
+    import subprocess
+
+    root = Path(__file__).resolve().parents[1]
+    return subprocess.run(
+        ["make", "-n", *arguments], cwd=root, check=True, capture_output=True, text=True
+    ).stdout
+
+
+def test_make_forwards_args_to_ask_and_eval() -> None:
+    ask = _dry_run("ask", "QUESTION=why", "ARGS=--retrieval-mode hybrid")
+    assert 'incident_rag.cli "why" --retrieval-mode hybrid' in ask
+    assert "incident_rag.eval --retrieval-only" in _dry_run("eval", "ARGS=--retrieval-only")

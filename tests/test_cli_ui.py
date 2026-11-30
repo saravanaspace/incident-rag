@@ -26,12 +26,37 @@ def test_cli_prints_answer_and_numbered_citations(
 
     assert cli.main(["How did it recover?"]) == 0
 
-    answer.assert_called_once_with("How did it recover?")
+    answer.assert_called_once_with("How did it recover?", mode="hybrid")
     out = capsys.readouterr().out
     assert "Answer: Failover restored service [1]." in out
     assert "[1] Database Outage — Example Co (https://example.com/pm)" in out
     assert "Latency: 2.00 s (retrieval 0.50 s, generation 1.50 s)" in out
     assert "Estimated cost: $0.000600" in out
+
+
+def test_cli_selects_the_retrieval_mode_by_option_or_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer = Mock(return_value=ANSWERED)
+    monkeypatch.setattr(cli, "answer_question", answer)
+    monkeypatch.delenv("RETRIEVAL_MODE", raising=False)
+
+    assert cli.main(["Q?", "--retrieval-mode", "hybrid"]) == 0
+    answer.assert_called_with("Q?", mode="hybrid")
+
+    assert cli.main(["Q?"]) == 0
+    answer.assert_called_with("Q?", mode="hybrid")
+    monkeypatch.setenv("RETRIEVAL_MODE", "vector")
+    assert cli.main(["Q?"]) == 0
+    answer.assert_called_with("Q?", mode="vector")
+    assert cli.main(["Q?", "--retrieval-mode", "vector"]) == 0
+    answer.assert_called_with("Q?", mode="vector")
+
+
+def test_cli_rejects_an_unknown_retrieval_mode(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["Q?", "--retrieval-mode", "bm25"])
+    assert "invalid choice" in capsys.readouterr().err
 
 
 def test_cli_reports_abstention_explicitly(
@@ -84,7 +109,7 @@ def test_ui_shows_answer_citations_chunks_and_answers_questions_independently(
     assert "Failover restored service [1]." in [m.value for m in app.markdown]
     assert any("[Database Outage](https://example.com/pm)" in m.value for m in app.markdown)
     assert [e.label for e in app.expander] == ["Retrieved chunks"]
-    assert "Score 0.800" in app.caption[-1].value
+    assert "Fused rank score 0.8000" in app.caption[-1].value
     assert any("Latency: 2.00 s" in c.value and "Estimated cost: $0.000600" in c.value for c in app.caption)
 
     app.chat_input[0].set_value("Unrelated?").run()
@@ -92,6 +117,7 @@ def test_ui_shows_answer_citations_chunks_and_answers_questions_independently(
         ("How did it recover?",),
         ("Unrelated?",),
     ]
+    assert [call.kwargs for call in answer.call_args_list] == [{"mode": "hybrid"}] * 2
     assert [w.value for w in app.warning] == [pipeline.ABSTENTION_MESSAGE]
     assert len(app.expander) == 2
     assert any("Latency: 1.00 s" in c.value and "Estimated cost: $0.000000" in c.value for c in app.caption)
@@ -148,7 +174,86 @@ def test_ui_eval_tab_shows_both_modes_misses_partial_and_approximate_label(
     app = _eval_app(monkeypatch, results)
     assert not app.exception
     assert any("Partial run" in w.value for w in app.warning)
-    assert [s.value for s in app.subheader[:2]] == ["vector", "hybrid"]
+    assert [s.value for s in app.subheader] == ["Metrics by retrieval mode", "Per question"]
     tables = [t.value.to_dict("records") for t in app.table]
-    assert {"metric": "judge.correctness (approximate)", "value": "1.500"} in tables[0]
+    assert {
+        "metric": "judge.correctness (approximate)", "vector": "1.500", "hybrid": "1.500"
+    } in tables[0]
     assert tables[-1] == [{"id": "q1", "category": "factual", "vector": "MISS", "hybrid": "hit (rank 1)"}]
+
+
+def _mode_body(hit_rate: float, abstention: float, correctness: float) -> dict[str, object]:
+    return {
+        "metrics": {
+            "answerable": 4,
+            "category_counts": {"factual": 3, "cross-document": 1},
+            "overall": {"hit_rate": hit_rate, "mrr": 0.5},
+        },
+        "answers": {
+            "metrics": {
+                "unanswerable": {"count": 2, "abstention_rate": abstention},
+                "latency_seconds": {"mean": 1.25},
+                "cost_usd": {"total": 0.01},
+                "tokens": 1000,
+            },
+            "failures": [{"id": "f1"}],
+        },
+        "judge": {
+            "metrics": {
+                "approximate": True,
+                "correctness_mean": correctness,
+                "judged": 3,
+                "non_abstained": 4,
+                "cost_usd": {"total": 0.002},
+            },
+            "failures": [],
+        },
+        "questions": [],
+    }
+
+
+def test_ui_eval_tab_shows_answer_and_judge_metrics_side_by_side_with_denominators(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    results = tmp_path / "r.json"
+    results.write_text(
+        json.dumps(
+            {
+                "status": "complete",
+                "eval_set": {"size": 6},
+                "modes": {"vector": _mode_body(0.5, 0.9, 1.5), "hybrid": _mode_body(0.75, 1.0, 1.75)},
+            }
+        )
+    )
+    app = _eval_app(monkeypatch, results)
+
+    assert not app.exception
+    rows = {r["metric"]: r for r in app.table[0].value.to_dict("records")}
+    assert rows["answerable"] == {"metric": "answerable", "vector": "4", "hybrid": "4"}
+    assert rows["category_counts.factual"]["vector"] == "3"
+    assert rows["overall.hit_rate"]["vector"] == "0.500" and rows["overall.hit_rate"]["hybrid"] == "0.750"
+    assert rows["answers.unanswerable.abstention_rate"]["hybrid"] == "1.000"
+    assert rows["answers.latency_seconds.mean"]["vector"] == "1.250"
+    assert rows["answers.tokens"]["vector"] == "1000"
+    assert rows["judge.correctness_mean (approximate)"]["hybrid"] == "1.750 (n=3 of 4 non-abstained)"
+    assert "judge.cost_usd.total (approximate)" in rows
+    assert not any("judge.approximate" in name for name in rows)
+    assert [w.value for w in app.warning] == [
+        "1 recorded failure(s) in mode vector.",
+        "1 recorded failure(s) in mode hybrid.",
+    ]
+
+
+def test_ui_eval_tab_renders_the_committed_single_mode_baseline_with_answer_and_judge_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    baseline = Path(__file__).resolve().parents[1] / "eval" / "baselines" / "vector-baseline.json"
+    app = _eval_app(monkeypatch, baseline)
+
+    assert not app.exception
+    rows = {r["metric"]: r for r in app.table[0].value.to_dict("records")}
+    assert list(app.table[0].value.columns) == ["metric", "vector"]
+    assert rows["answers.unanswerable.abstention_rate"]["vector"] == "0.900"
+    assert rows["answers.cost_usd.total"]["vector"] == "$0.013881"
+    assert rows["judge.correctness_mean (approximate)"]["vector"] == "1.565 (n=23 of 23 non-abstained)"
+    assert rows["judge.cost_usd.total (approximate)"]["vector"] == "$0.005229"
