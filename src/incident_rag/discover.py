@@ -1,47 +1,53 @@
-"""Discover candidate postmortems from Dan Luu's list and cache them as Markdown.
+"""Propose diverse postmortems from Dan Luu's list for manual review.
 
-The list is a discovery index only. Linked pages carry no stated reuse terms, so
-every entry produced here is recorded as a user-approved exception rather than
-as licensed content. Cached text stays under ``data/cache/`` and is not committed.
+Discovery records unknown reuse terms and the actual upstream format. It does
+not approve exceptions, cache source text, or replace the reviewed manifest.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
+import argparse
 import re
 import sys
+import urllib.error
 import urllib.request
+from collections import deque
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 from markdownify import markdownify
 
-from incident_rag.corpus import MANIFEST_PATH, CandidateDocument, content_hash
-from incident_rag.paths import SOURCE_CACHE_DIR
+from incident_rag.corpus import (
+    DAN_LUU_DISCOVERY_URL,
+    MANIFEST_PATH,
+    CandidateDocument,
+    ReuseTerms,
+    SourceFormat,
+    content_hash,
+    save_manifest,
+)
+from incident_rag.paths import DATA_DIR
 
 LIST_URL = "https://raw.githubusercontent.com/danluu/post-mortems/master/README.md"
-LIST_LICENSE_URL = "https://github.com/danluu/post-mortems"
-UNLICENSED = "None stated (user-approved exception)"
+CANDIDATES_PATH = DATA_DIR / "corpus-candidates.json"
 MAX_PER_COMPANY = 2
 MIN_TEXT_CHARS = 1_500
 SKIPPED_CATEGORIES = {"Table of Contents", "Other lists of postmortems", "Analysis", "Contributors"}
-# Pages reviewed and rejected: status dashboards and encyclopedia articles.
 EXCLUDED_URLS = {
     "https://status.circleci.com/incidents/8rklh3qqckp1",
     "https://en.wikipedia.org/wiki/Northeast_blackout_of_2003",
     "https://status.cloud.google.com/incidents/fmEL9i2fArADKawkZAa2",
 }
-# Pages whose HTML title is a generic site name rather than the article title.
 TITLE_OVERRIDES = {
     "https://web.archive.org/web/20211201033341/https://codeascraft.com/2012/01/23/solr-bittorrent-index-replication/": "Turbocharging Solr Index Replication with BitTorrent",
     "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/": "Knightmare: A DevOps Cautionary Tale",
 }
-ENTRY = re.compile(r"^\[([^\]]+)\]\((https?://[^)\s]+)\)\.\s*(.*)$")
+LIST_ENTRY = re.compile(r"^\[([^\]]+)\]\((https?://[^)\s]+)\)\.\s*(.*)$")
+ARCHIVED_SOURCE = re.compile(r"^https?://web\.archive\.org/web/[^/]+/(https?://.+)$")
 
 
 @dataclass(frozen=True)
@@ -52,6 +58,12 @@ class ListEntry:
     category: str
 
 
+@dataclass(frozen=True)
+class FetchedSource:
+    text: str
+    format: SourceFormat
+
+
 def parse_list(markdown: str) -> list[ListEntry]:
     entries: list[ListEntry] = []
     category = ""
@@ -59,7 +71,7 @@ def parse_list(markdown: str) -> list[ListEntry]:
         if line.startswith("## "):
             category = line[3:].strip()
             continue
-        match = ENTRY.match(line)
+        match = LIST_ENTRY.match(line)
         if match and category and category not in SKIPPED_CATEGORIES:
             entries.append(ListEntry(match[1], match[2], match[3], category))
     return entries
@@ -67,20 +79,25 @@ def parse_list(markdown: str) -> list[ListEntry]:
 
 def select_diverse(entries: Sequence[ListEntry]) -> list[ListEntry]:
     """Order entries round-robin across categories, capping each company."""
-    queues: dict[str, list[ListEntry]] = {}
+    queues: dict[str, deque[ListEntry]] = {}
     for entry in entries:
-        queues.setdefault(entry.category, []).append(entry)
+        queues.setdefault(entry.category, deque()).append(entry)
     per_company: dict[str, int] = {}
     ordered: list[ListEntry] = []
     while any(queues.values()):
         for queue in queues.values():
             while queue:
-                entry = queue.pop(0)
+                entry = queue.popleft()
                 if per_company.get(entry.company, 0) < MAX_PER_COMPANY:
                     per_company[entry.company] = per_company.get(entry.company, 0) + 1
                     ordered.append(entry)
                     break
     return ordered
+
+
+def canonical_source_url(url: str) -> str:
+    match = ARCHIVED_SOURCE.match(url)
+    return match[1] if match else url
 
 
 def html_to_markdown(html: str) -> tuple[str, str]:
@@ -95,61 +112,93 @@ def html_to_markdown(html: str) -> tuple[str, str]:
     return title, re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def fetch(url: str) -> str:
+def fetch(url: str) -> FetchedSource:
     request = urllib.request.Request(url, headers={"User-Agent": "incident-rag-corpus/0.1"})
     with urllib.request.urlopen(request, timeout=30) as response:
+        content_type = response.headers.get_content_type()
+        if content_type in ("text/html", "application/xhtml+xml"):
+            source_format = SourceFormat.HTML
+        elif content_type in ("text/markdown", "text/x-markdown") or (
+            content_type == "text/plain" and urlparse(url).path.lower().endswith(".md")
+        ):
+            source_format = SourceFormat.MARKDOWN
+        else:
+            raise ValueError(f"unsupported source content type: {content_type}")
         charset = response.headers.get_content_charset() or "utf-8"
-        return str(response.read().decode(charset, errors="replace"))
+        return FetchedSource(response.read().decode(charset), source_format)
 
 
-def build_candidate(entry: ListEntry, title: str, text: str) -> CandidateDocument:
+def build_candidate(
+    entry: ListEntry, title: str, text: str, source_format: SourceFormat
+) -> CandidateDocument:
+    source_url = canonical_source_url(entry.url)
     return CandidateDocument(
-        title=title or f"{entry.company} postmortem",
+        title=title,
         company=entry.company,
-        source_url=entry.url,
-        license=UNLICENSED,
-        license_url=LIST_LICENSE_URL,
-        format="markdown",
+        source_url=source_url,
+        reuse_terms=ReuseTerms(),
+        format=source_format,
         language="en",
-        reuse_policy_covers_text=False,
         retrieved_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         content_sha256=content_hash(text),
-        user_approved_exception=True,
+        discovery_url=DAN_LUU_DISCOVERY_URL,
+        fetch_url=entry.url if source_url != entry.url else None,
     )
 
 
-def discover(limit: int, cache_dir: Path = SOURCE_CACHE_DIR) -> list[CandidateDocument]:
-    cache_dir.mkdir(parents=True, exist_ok=True)
+def discover(limit: int) -> list[CandidateDocument]:
+    if limit <= 0:
+        raise ValueError("discovery limit must be positive")
     candidates: list[CandidateDocument] = []
-    for entry in select_diverse(parse_list(fetch(LIST_URL))):
+    for entry in select_diverse(parse_list(fetch(LIST_URL).text)):
         if entry.url in EXCLUDED_URLS:
             continue
         if len(candidates) >= limit:
             break
         try:
-            title, text = html_to_markdown(fetch(entry.url))
-        except Exception as error:  # unreachable or malformed pages are skipped
+            source = fetch(entry.url)
+        except (urllib.error.URLError, TimeoutError, ValueError) as error:
             print(f"skip {entry.url}: {error}", file=sys.stderr)
             continue
-        if len(text) < MIN_TEXT_CHARS:
-            print(f"skip {entry.url}: too little text", file=sys.stderr)
+        if source.format == SourceFormat.HTML:
+            title, text = html_to_markdown(source.text)
+        else:
+            text = source.text
+            title = next(
+                (line[2:].strip() for line in text.splitlines() if line.startswith("# ")),
+                "",
+            )
+        title = TITLE_OVERRIDES.get(entry.url, title)
+        if not title or len(text) < MIN_TEXT_CHARS:
+            print(f"skip {entry.url}: missing title or too little text", file=sys.stderr)
             continue
-        candidate = build_candidate(entry, TITLE_OVERRIDES.get(entry.url, title), text)
-        name = hashlib.sha256(entry.url.encode()).hexdigest()[:16]
-        (cache_dir / f"{name}.md").write_text(text, encoding="utf-8")
-        candidates.append(candidate)
+        candidates.append(build_candidate(entry, title, text, source.format))
     return candidates
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
-    limit = int(args[0]) if args else 24
-    found = discover(limit)
-    data: dict[str, Any] = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    kept = [c for c in data["candidates"] if not c.get("user_approved_exception")]
-    data["candidates"] = kept + [asdict(c) for c in found]
-    MANIFEST_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"Added {len(found)} Dan Luu-sourced candidates; {len(kept)} licensed kept.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--limit", type=int, default=24)
+    parser.add_argument("--output", type=Path, default=CANDIDATES_PATH)
+    args = parser.parse_args(argv)
+    if args.limit <= 0:
+        parser.error("--limit must be positive")
+    if args.output.resolve() == MANIFEST_PATH.resolve():
+        parser.error("discovery cannot write the reviewed manifest")
+    if args.output.exists():
+        parser.error(f"output already exists; choose a new --output path: {args.output}")
+    try:
+        found = discover(args.limit)
+        if not found:
+            parser.error("no usable candidates found; reviewed manifest is unchanged")
+        save_manifest(found, args.output)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print(
+        f"Wrote {len(found)} unreviewed candidates to {args.output}. "
+        "Review sources and metadata before explicitly approving exceptions; "
+        "the reviewed manifest is unchanged."
+    )
     return 0
 
 

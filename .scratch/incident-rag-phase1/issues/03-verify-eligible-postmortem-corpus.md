@@ -1,36 +1,51 @@
-# 03: Verify the eligible postmortem corpus
+# 03: Verify the approved postmortem corpus
 
-**What to build:** A reviewed manifest of reusable English Markdown postmortems that records the metadata and reuse terms needed to safely enable ingestion.
+**What to build:** A reviewed manifest of English postmortems with verified reuse terms or explicitly approved Dan Luu license/HTML exceptions, recording the metadata needed to enable ingestion.
 
 **Blocked by:** None (can start immediately)
 
 **Status:** resolved
 
-- [x] Each candidate records its title, company, canonical source URL, license, and license URL.
-- [x] Each selected document is plain Markdown and has an explicit reuse policy that covers its text.
-- [x] Retrieval time and a content hash are recorded for repeatability.
-- [x] Ingestion is enabled only when at least 20 eligible documents are verified.
-- [x] If fewer than 20 documents qualify, the workflow reports the verified count and candidates without relaxing the gate.
+- [x] Each candidate records its title, company, canonical source URL, upstream format, and reuse terms or approved-exception provenance. Unknown license fields are null; archive URLs are separate fetch metadata.
+- [x] Each selected document is licensed upstream Markdown or a reviewed Dan Luu exception allowing unverified reuse terms and HTML-to-Markdown conversion.
+- [x] Retrieval time and the SHA-256 of native or converted Markdown are recorded for repeatability.
+- [x] Ingestion is enabled only when at least 20 documents are approved, reporting licensed and exception-approved counts separately.
+- [x] If fewer than 20 documents qualify, the workflow reports the counts and candidates without extending the approved exceptions.
+- [x] Discovery proposes diverse, unreviewed candidates separately and never overwrites the reviewed manifest or caches source text.
 
-## Comments
+## Answer
 
 - Implemented the manifest schema, validation, and ingestion gate in
   [`corpus.py`](../../../src/incident_rag/corpus.py) with tests in
   [`test_corpus.py`](../../../tests/test_corpus.py). `make verify-corpus` reports
-  the verified count and rejected candidates and exits non-zero below 20.
-- Populated [`corpus/manifest.json`](../../../corpus/manifest.json) with 30
-  Markdown postmortems from
-  [Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem), a
-  repository of Chia's own public postmortems licensed Apache-2.0 at repository
-  level (its `LICENSE` applies to all files in it). Retrieval time and SHA-256 were
-  recorded at fetch. Security-incident and credential/phishing notes were left
-  out. `make verify-corpus`: 30 verified, ingestion enabled.
-- Caveat: the corpus comes from a single publisher, and the repo has no
-  per-file license headers. Other searched sources (Dan Luu's list, awesome
-  postmortem lists) have no reuse terms and were excluded.
-- User approved relaxing the license requirement for sources discovered from
-  Dan Luu's list (the list repo is open; the linked pages are not). Added
-  [`discover.py`](../../../src/incident_rag/discover.py) (`make discover-corpus`),
-  which records those pages with `user_approved_exception: true`. The manifest is
-  now 6 licensed Chia documents plus 21 discovered pages (status pages and a Wikipedia article were reviewed and excluded). Their reuse terms are
-  unverified.
+  licensed, approved-exception, and rejected candidates and exits non-zero below
+  20 approved documents.
+- Validation: `make test` passed all 53 offline tests and strict mypy checks.
+  `make verify-corpus` reports 6 licensed Markdown documents, 20 approved
+  exceptions, and 26 approved documents; the ingestion gate is enabled.
+- Preserved the reviewed set of 26 postmortems from 16 publishers in
+  [`corpus/manifest.json`](../../../corpus/manifest.json): 6 licensed Markdown
+  sources from
+  [Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem) and 20
+  reviewed HTML sources discovered through Dan Luu's list. The smaller licensed
+  subset is intentional: it leaves room for diverse examples within the
+  20-30-document target. An RFC discovered through that list was excluded
+  because it is not an incident postmortem. Original retrieval timestamps and
+  content hashes for the retained sources are preserved.
+- The Chia repository's Apache-2.0 license covers the selected Markdown files.
+  The other sources have unverified reuse terms, recorded as null license fields
+  rather than treating the discovery list as a license. Canonical publisher URLs
+  are retained for citations; archive snapshots are recorded in `fetch_url`.
+- [`discover.py`](../../../src/incident_rag/discover.py) proposes candidates
+  round-robin across incident categories with at most two per company. Proposals
+  are unapproved and written to a separate, new file; source text is processed
+  only in memory. Offline behavior tests are in
+  [`test_discover.py`](../../../tests/test_discover.py). Caching and indexing
+  remain part of issue 04.
+
+## Comments
+
+- The user explicitly approved retaining the Dan Luu reuse-terms exception and
+  HTML-to-Markdown conversion for reviewed linked postmortems. These exceptions
+  are documented in the [approved spec](../spec.md); no broader crawling or
+  automatic source approval is authorized.

@@ -1,22 +1,35 @@
-"""Corpus manifest verification and the ingestion eligibility gate."""
+"""Corpus manifest verification and the ingestion approval gate."""
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
-import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
-from typing import Any, cast
 from urllib.parse import urlparse
 
 from incident_rag.paths import PROJECT_ROOT
 
 MANIFEST_PATH = PROJECT_ROOT / "corpus" / "manifest.json"
-MIN_ELIGIBLE_DOCUMENTS = 20
-TEXT_FIELDS = ("title", "company", "source_url", "license", "license_url")
+DAN_LUU_DISCOVERY_URL = "https://github.com/danluu/post-mortems"
+MIN_APPROVED_DOCUMENTS = 20
+REQUIRED_METADATA_FIELDS = ("title", "company", "source_url")
+
+
+class SourceFormat(str, Enum):
+    MARKDOWN = "markdown"
+    HTML = "html"
+
+
+@dataclass(frozen=True)
+class ReuseTerms:
+    license: str | None = None
+    license_url: str | None = None
+    covers_text: bool = False
 
 
 @dataclass(frozen=True)
@@ -26,20 +39,20 @@ class CandidateDocument:
     title: str
     company: str
     source_url: str
-    license: str
-    license_url: str
-    format: str
+    reuse_terms: ReuseTerms
+    format: SourceFormat
     language: str
-    reuse_policy_covers_text: bool
     retrieved_at: str
     content_sha256: str
-    # The user approved ingesting this source without an explicit reuse license.
     user_approved_exception: bool = False
+    discovery_url: str | None = None
+    fetch_url: str | None = None
 
 
 @dataclass(frozen=True)
 class CorpusReport:
     verified: tuple[CandidateDocument, ...]
+    approved_exceptions: tuple[CandidateDocument, ...]
     rejected: tuple[tuple[CandidateDocument, tuple[str, ...]], ...]
 
     @property
@@ -47,8 +60,16 @@ class CorpusReport:
         return len(self.verified)
 
     @property
+    def approved_documents(self) -> tuple[CandidateDocument, ...]:
+        return self.verified + self.approved_exceptions
+
+    @property
+    def approved_count(self) -> int:
+        return len(self.approved_documents)
+
+    @property
     def ingestion_enabled(self) -> bool:
-        return self.verified_count >= MIN_ELIGIBLE_DOCUMENTS
+        return self.approved_count >= MIN_APPROVED_DOCUMENTS
 
 
 def content_hash(text: str) -> str:
@@ -73,21 +94,40 @@ def _is_sha256(value: str) -> bool:
 
 
 def find_problems(candidate: CandidateDocument) -> tuple[str, ...]:
-    """Return the reasons a candidate is not eligible; empty means eligible."""
+    """Return reasons a candidate cannot pass the approved corpus gate."""
     problems = [
         f"missing {field}"
-        for field in TEXT_FIELDS
+        for field in REQUIRED_METADATA_FIELDS
         if not getattr(candidate, field).strip()
     ]
-    for field in ("source_url", "license_url"):
-        value = getattr(candidate, field)
-        if value.strip() and not _is_http_url(value):
+    terms = candidate.reuse_terms
+    for field, value in (
+        ("source_url", candidate.source_url),
+        ("license_url", terms.license_url),
+        ("discovery_url", candidate.discovery_url),
+        ("fetch_url", candidate.fetch_url),
+    ):
+        if value and not _is_http_url(value):
             problems.append(f"{field} is not an http(s) URL")
-    if candidate.format != "markdown":
-        problems.append("source is not plain Markdown")
+    if urlparse(candidate.source_url).hostname == "web.archive.org":
+        problems.append("source_url is not canonical; put the archive URL in fetch_url")
+    if terms.license_url == DAN_LUU_DISCOVERY_URL:
+        problems.append("discovery-list URL is not a license URL")
+    if candidate.user_approved_exception and candidate.discovery_url != DAN_LUU_DISCOVERY_URL:
+        problems.append("approved exception must record Dan Luu discovery provenance")
+    if candidate.format == SourceFormat.HTML:
+        if not candidate.user_approved_exception:
+            problems.append("HTML source requires an approved Dan Luu exception")
+    elif candidate.format != SourceFormat.MARKDOWN:
+        problems.append("unsupported source format")
     if candidate.language != "en":
         problems.append("document is not English")
-    if not (candidate.reuse_policy_covers_text or candidate.user_approved_exception):
+    if terms.covers_text:
+        if not terms.license or not terms.license.strip():
+            problems.append("missing license")
+        if not terms.license_url or not terms.license_url.strip():
+            problems.append("missing license_url")
+    elif not candidate.user_approved_exception:
         problems.append("reuse policy does not explicitly cover the text")
     if not _is_timestamp(candidate.retrieved_at):
         problems.append("missing or invalid retrieved_at")
@@ -98,6 +138,7 @@ def find_problems(candidate: CandidateDocument) -> tuple[str, ...]:
 
 def evaluate_corpus(candidates: Sequence[CandidateDocument]) -> CorpusReport:
     verified: list[CandidateDocument] = []
+    approved_exceptions: list[CandidateDocument] = []
     rejected: list[tuple[CandidateDocument, tuple[str, ...]]] = []
     seen_urls: set[str] = set()
     for candidate in candidates:
@@ -108,51 +149,114 @@ def evaluate_corpus(candidates: Sequence[CandidateDocument]) -> CorpusReport:
             rejected.append((candidate, problems))
         else:
             seen_urls.add(candidate.source_url)
-            verified.append(candidate)
-    return CorpusReport(tuple(verified), tuple(rejected))
+            if candidate.format == SourceFormat.MARKDOWN and candidate.reuse_terms.covers_text:
+                verified.append(candidate)
+            else:
+                approved_exceptions.append(candidate)
+    return CorpusReport(tuple(verified), tuple(approved_exceptions), tuple(rejected))
 
 
-def _candidate_from_json(raw: dict[str, Any]) -> CandidateDocument:
+def _candidate_from_json(raw: object) -> CandidateDocument:
+    if not isinstance(raw, dict):
+        raise ValueError("each manifest candidate must be an object")
+    data = raw
+
     def text(key: str) -> str:
-        value = raw.get(key, "")
-        return value if isinstance(value, str) else ""
+        value: object = data.get(key, "")
+        if not isinstance(value, str):
+            raise ValueError(f"{key} must be a string")
+        return value
+
+    def optional_text(key: str) -> str | None:
+        value: object = data.get(key)
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"{key} must be a string or null")
+        return value
+
+    def flag(key: str) -> bool:
+        value: object = data.get(key, False)
+        if not isinstance(value, bool):
+            raise ValueError(f"{key} must be a boolean")
+        return value
 
     return CandidateDocument(
         title=text("title"),
         company=text("company"),
         source_url=text("source_url"),
-        license=text("license"),
-        license_url=text("license_url"),
-        format=text("format"),
+        reuse_terms=ReuseTerms(
+            license=optional_text("license"),
+            license_url=optional_text("license_url"),
+            covers_text=flag("reuse_policy_covers_text"),
+        ),
+        format=SourceFormat(text("format")),
         language=text("language"),
-        reuse_policy_covers_text=raw.get("reuse_policy_covers_text") is True,
         retrieved_at=text("retrieved_at"),
         content_sha256=text("content_sha256"),
-        user_approved_exception=raw.get("user_approved_exception") is True,
+        user_approved_exception=flag("user_approved_exception"),
+        discovery_url=optional_text("discovery_url"),
+        fetch_url=optional_text("fetch_url"),
     )
 
 
 def load_manifest(path: Path = MANIFEST_PATH) -> list[CandidateDocument]:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return [_candidate_from_json(raw) for raw in cast(list[Any], data["candidates"])]
+    data: object = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("candidates"), list):
+        raise ValueError("manifest must be an object containing a candidates list")
+    return [_candidate_from_json(raw) for raw in data["candidates"]]
+
+
+def save_manifest(candidates: Sequence[CandidateDocument], path: Path) -> None:
+    """Write a new manifest without overwriting an existing reviewed file."""
+    records = [
+        {
+            "title": candidate.title,
+            "company": candidate.company,
+            "source_url": candidate.source_url,
+            "license": candidate.reuse_terms.license,
+            "license_url": candidate.reuse_terms.license_url,
+            "format": candidate.format.value,
+            "language": candidate.language,
+            "reuse_policy_covers_text": candidate.reuse_terms.covers_text,
+            "retrieved_at": candidate.retrieved_at,
+            "content_sha256": candidate.content_sha256,
+            "user_approved_exception": candidate.user_approved_exception,
+            "discovery_url": candidate.discovery_url,
+            "fetch_url": candidate.fetch_url,
+        }
+        for candidate in candidates
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as output:
+        json.dump({"candidates": records}, output, indent=2)
+        output.write("\n")
 
 
 def require_ingestion_enabled(path: Path = MANIFEST_PATH) -> tuple[CandidateDocument, ...]:
-    """Return verified documents, or raise if the corpus gate is closed."""
+    """Return verified documents and approved exceptions, or raise below 20."""
     report = evaluate_corpus(load_manifest(path))
     if not report.ingestion_enabled:
         raise RuntimeError(format_report(report))
-    return report.verified
+    return report.approved_documents
 
 
 def format_report(report: CorpusReport) -> str:
     status = "enabled" if report.ingestion_enabled else "DISABLED"
     lines = [
-        f"Verified {report.verified_count} of {MIN_ELIGIBLE_DOCUMENTS} required "
-        f"eligible documents; ingestion {status}.",
+        f"Verified {report.verified_count} licensed Markdown documents; "
+        f"{len(report.approved_exceptions)} user-approved exceptions.",
+        f"Approved {report.approved_count} of {MIN_APPROVED_DOCUMENTS} required "
+        f"documents; ingestion {status}.",
     ]
     for candidate in report.verified:
-        lines.append(f"  verified: {candidate.company} - {candidate.title}")
+        lines.append(
+            f"  verified: {candidate.company} - {candidate.title} ({candidate.source_url})"
+        )
+    for candidate in report.approved_exceptions:
+        reuse = "verified reuse terms" if candidate.reuse_terms.covers_text else "unverified reuse terms"
+        lines.append(
+            f"  exception: {candidate.company} - {candidate.title} "
+            f"({candidate.source_url}; upstream {candidate.format.value}; {reuse})"
+        )
     for candidate, problems in report.rejected:
         label = candidate.title or candidate.source_url or "(unnamed candidate)"
         lines.append(f"  rejected: {label}: {'; '.join(problems)}")
@@ -160,9 +264,13 @@ def format_report(report: CorpusReport) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
-    path = Path(args[0]) if args else MANIFEST_PATH
-    report = evaluate_corpus(load_manifest(path))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", nargs="?", type=Path, default=MANIFEST_PATH)
+    args = parser.parse_args(argv)
+    try:
+        report = evaluate_corpus(load_manifest(args.manifest))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     print(format_report(report))
     return 0 if report.ingestion_enabled else 1
 
