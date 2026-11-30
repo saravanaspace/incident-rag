@@ -115,9 +115,13 @@ any other model the defaults do not apply: set both prices or the cost shows
 ## Architecture
 
 The diagram shows two flows and one boundary. Everything inside the "Local"
-box stays on your machine: the corpus text, the embeddings and the index. Only
-the question and the retrieved excerpts go to the generation provider (and
-source pages are downloaded, never uploaded, during ingest). The CLI, the UI
+box stays on your machine: the corpus text, the embeddings and the index. The
+question and the retrieved excerpts go to the generation provider (and source
+pages are downloaded, never uploaded, during ingest). `make eval` also sends
+data out in its judge pass: for each non-abstained answer, the judge model (a
+call to the same provider, see `JUDGE_MODEL`) receives the question, the
+model's answer, the expected source URLs from the eval set and the retrieved
+excerpts. With `ARGS=--retrieval-only` the eval sends nothing. The CLI, the UI
 and the eval are three callers of the same shared pipeline, so eval numbers
 describe the code the app runs.
 
@@ -145,9 +149,9 @@ flowchart TB
     end
   end
 
-  subgraph remote["Remote: the only data sent out"]
+  subgraph remote["Remote: where data leaves your machine"]
     SOURCES["Publisher sites<br/>download only"]
-    GENERATE["Generation provider<br/>Groq by default"]
+    GENERATE["Generation provider<br/>Groq by default<br/>also called by the eval judge"]
   end
 
   CLI --> PIPE
@@ -176,7 +180,9 @@ flowchart TB
 4. **Generate.** It sends the **question plus the retrieved excerpts** to the
    **generation provider** (Groq by default). The prompt requires answers to use
    only the retrieved evidence, cite source numbers such as `[1]`, and reply
-   `INSUFFICIENT_EVIDENCE` otherwise.
+   `INSUFFICIENT_EVIDENCE` otherwise. The eval's judge pass is a second remote
+   call per non-abstained answer (question, answer, expected source URLs and
+   retrieved excerpts); retrieval-only eval makes no remote call.
 5. **Cite or abstain.** The returned citations are only the sources the answer
    cites; an answer that cites no retrieved source, or contains the abstention
    token, is treated as an abstention. No calibrated confidence threshold is
@@ -219,7 +225,7 @@ _An off-topic question abstains in the cautious wording and still reports latenc
 
 ![Eval results tab with the vector and hybrid retrieval metrics side by side and a per-question table](docs/evidence/phase4-eval-results.png)
 
-_The Eval results tab showing the retrieval-only comparison of vector and hybrid modes over the 35-question eval set; captured 2026-11-30. It shows a local run, so its hybrid MRR (0.953) differs from the committed record (0.933) by the run-to-run variance described under [Evaluation results](#what-was-and-was-not-measured)._
+_The Eval results tab showing the retrieval-only comparison of vector and hybrid modes over the 35-question eval set; captured 2026-11-30. It shows a local run, so its hybrid MRR (0.953) differs from the committed record (0.933) by the run-to-run variance described under [What was and was not measured](#what-was-and-was-not-measured). The 0.953 is from that local run only; it is not in a committed record, and the screenshot has no answer-level or judge rows because it was retrieval-only._
 
 ## Evaluation results
 
@@ -274,7 +280,7 @@ Source: [`eval/baselines/comparison-retrieval-only.json`](eval/baselines/compari
 ### What was and was not measured
 
 - **Retrieval only.** The comparison covers retrieval metrics; no answers were generated or judged for `hybrid`. Hybrid search's effect on answers, abstention, latency, cost and judge scores is **unmeasured**; only the vector baseline has answer-level and judge numbers.
-- **Hybrid MRR varies by about 0.02 between runs.** The committed record shows 0.933, an earlier run 0.953. Hit rate 1.000 held in every run, so [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md) made `hybrid` the default on hit rate, not MRR.
+- **Hybrid MRR varies by about 0.02 between runs.** The committed record shows 0.933 <!-- fig:comparison modes.hybrid.metrics.overall.mrr -->; a separate local run gave 0.953, which is not a committed record and has no file to check it against. Hit rate 1.000 held in every run, so [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md) made `hybrid` the default on hit rate, not MRR.
 - **One question carries the gain.** The single vector miss (x10) accounts for the whole hit-rate difference.
 - **The gap is still open.** A complete two-mode answer-level and judge run is [Phase 2 ticket 11](.scratch/incident-rag-phase2/issues/11-complete-two-mode-api-eval.md), which stays open because it needs a real API-backed run on free-tier budget that has not been done. Until then the default rests on the retrieval-only evidence in [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md) and the [Phase 2 acceptance report](docs/evidence/phase2-acceptance.md) records the related criteria as partial. If hybrid answers turn out worse, that ADR is to be revisited.
 
