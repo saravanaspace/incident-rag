@@ -1,7 +1,7 @@
 """Propose diverse postmortems from Dan Luu's list for manual review.
 
 Discovery records unknown reuse terms and the actual upstream format. It does
-not approve exceptions, cache source text, or replace the reviewed manifest.
+not add entries to the reviewed manifest, cache source text, or replace it.
 """
 
 from __future__ import annotations
@@ -196,8 +196,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(str(error))
     print(
         f"Wrote {len(found)} unreviewed candidates to {args.output}. "
-        "Review sources and metadata before explicitly approving exceptions; "
-        "the reviewed manifest is unchanged."
+        "Review sources and metadata before copying entries into the reviewed "
+        "manifest; the reviewed manifest is unchanged."
     )
     return 0
 

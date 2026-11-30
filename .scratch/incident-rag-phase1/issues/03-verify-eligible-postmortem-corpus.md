@@ -49,3 +49,8 @@
   HTML-to-Markdown conversion for reviewed linked postmortems. These exceptions
   are documented in the [approved spec](../spec.md); no broader crawling or
   automatic source approval is authorized.
+- **Revised 2026-11-30:** license/reuse terms are no longer an eligibility
+  criterion (local prototype). The `user_approved_exception` field was removed;
+  the gate now only validates metadata and reports entries with a recorded
+  license separately from those with unverified reuse terms. The wording above
+  describes the original implementation.

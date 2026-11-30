@@ -1,7 +1,8 @@
 # Incident RAG Phase 1: End-to-End MVP
 
-**Status:** Approved — implementation not started
+**Status:** Approved — implemented; manual API-backed checks pending (see AC-3, AC-5, AC-6)
 **Scope:** Phase 1 only
+**Revision (2026-11-30):** Per the user, the license/reuse-terms eligibility restriction is dropped. This is a local prototype; any reviewed manifest source counts toward the corpus. License fields remain informational metadata. Source text and the index stay local and uncommitted.
 
 ## Goal
 
@@ -20,8 +21,8 @@ Each question is answered independently. Displayed chat history does not become 
 
 - Greenfield Python 3.11 project using `uv`, `pytest`, and Streamlit.
 - One pipeline module owns ingestion/retrieval/answering behavior shared by CLI and UI.
-- Repeatable ingestion of English postmortems from plain Markdown sources, with approved Dan Luu source exceptions described below.
-- Candidate discovery from Dan Luu's list; proposals require review before entering the approved manifest.
+- Repeatable ingestion of English postmortems from the reviewed manifest (Markdown sources, or HTML converted to Markdown).
+- Candidate discovery from Dan Luu's list; proposals require review before entering the reviewed manifest.
 - Persistent local Chroma vector index.
 - OpenAI embeddings and generation with environment-based configuration.
 - Grounded answers, source citations, and an abstention when retrieved evidence is insufficient.
@@ -33,34 +34,32 @@ Each question is answered independently. Displayed chat history does not become 
 - Formal retrieval metrics, LLM-as-judge evaluation, or hybrid search (Phase 2).
 - Numeric confidence thresholds or configurable retrieval/chunking controls.
 - Authentication, multi-user behavior, access controls, or audit logging.
-- HTML scraping/conversion outside the approved Dan Luu source workflow, arbitrary web crawling, or a hosted database.
+- Arbitrary web crawling (only manifest-listed sources are fetched), or a hosted database.
 - Persistent conversational memory.
 
-## Corpus eligibility and ingestion gate
+## Corpus and ingestion gate
 
-Target **20–30** approved English postmortems. A document is verified eligible when it is stored upstream as plain Markdown and an explicit license or reuse policy clearly covers its text. A repository-level license is acceptable only when it applies to the selected document.
+Target **20–30** English postmortems in a reviewed manifest. **License and reuse terms are not an eligibility criterion** (user decision, 2026-11-30: local prototype). A document is eligible when its manifest entry has valid metadata and is either upstream Markdown or HTML that is converted to Markdown.
 
-The `danluu/post-mortems` list may be used to discover candidate URLs, but is not itself a licensed postmortem corpus. Do not treat linked pages as reusable merely because they are public.
+The `danluu/post-mortems` list is used to discover candidate URLs. Where a license is known it is recorded (`license`, `license_url`, `reuse_policy_covers_text: true`); otherwise those fields are null and the entry is reported as having unverified reuse terms. Unknown reuse terms never block ingestion, but the app does not claim rights it has not verified: source text and the vector index stay local and are never committed. Record the actual upstream format, a canonical publisher URL, and a separate `fetch_url` whenever the download location differs (an archive snapshot, or the raw URL of a GitHub Markdown file). Discovery produces unreviewed proposals in a separate file and never edits the reviewed manifest; entries enter it only by explicit review. To propose diverse examples, discovery visits incident categories round-robin with at most two proposals per company.
 
-The user approved a limited exception for reviewed postmortems linked from that list: their reuse terms may be unverified, and upstream HTML may be converted to Markdown. Record `user_approved_exception: true` and the discovery-list URL for each reviewed exception. Unknown license and license URL values remain null; the list's URL is provenance, not a license. User approval does not establish reuse rights. Record the actual upstream format, a canonical publisher URL, and a separate fetch URL when an archive is used. Discovery must produce unreviewed proposals in a separate manifest, never approve sources automatically or overwrite the reviewed manifest. To propose diverse examples, discovery visits incident categories round-robin with at most two proposals per company.
-
-Source discovery and eligibility verification are implementation tasks; they do not block scaffolding or offline pipeline work. Before ingesting content:
+Before ingesting content:
 
 1. Prepare a manifest of candidate postmortems with their upstream formats.
-2. Review each document's title, company, canonical source URL, upstream format, and reuse terms or approved-exception provenance.
-3. Enable ingestion only when at least 20 documents pass review, counting verified eligible documents and explicitly approved exceptions. Report those counts separately; do not describe exceptions as license-verified.
-4. If fewer than 20 are approved, stop and report the counts and candidates. Other license or source-format exceptions require further user approval.
+2. Review each document's title, company, canonical source URL, upstream format, and any known license.
+3. Enable ingestion only when at least 20 manifest entries are valid. Report entries with a recorded license and entries with unverified reuse terms separately, plus rejected entries and their reasons.
+4. If fewer than 20 are valid, stop and report the counts and candidates. The 30-document maximum is a target, not enforced by the gate.
 
-Record retrieval time and the SHA-256 of the Markdown text to support repeatability, including converted text for approved HTML sources. Verification may fetch and convert text in memory but must not cache source text or index it. Fetch approved source text into a local cache during ingestion. Do not commit source text. Keep raw text and the local vector index out of version control.
+Record retrieval time and the SHA-256 of the Markdown text (converted text for HTML sources) to support repeatability. Verification may fetch and convert text in memory but must not cache source text or index it. Ingestion fetches source text into a local cache keyed by the fetched URL, and reuses the cache on later runs. If cached or refetched text no longer matches `content_sha256`, ingestion still indexes it, warns, and records the actual hash on the chunks. Do not commit source text; keep raw text and the local vector index out of version control.
 
 ## Functional requirements
 
 ### FR-1: Repeatable ingestion
 
-- `make ingest` ingests only manifest entries that passed the corpus approval gate.
-- Store source metadata with each document/chunk: title, company, canonical source URL, upstream format, license and license URL (null when unknown), and approved-exception provenance. Preserve a separate fetch URL when needed.
-- Re-running ingestion for unchanged sources must not create duplicate indexed documents.
-- Persist the Chroma index locally so it remains available after the process exits.
+- `make ingest` ingests only manifest entries that pass the corpus gate (at least 20 valid entries).
+- Store source metadata with each chunk: title, company, canonical source URL, upstream format, license and license URL (omitted when unknown), discovery URL, fetch URL (when different), and the Markdown `content_sha256`.
+- Re-running ingestion for unchanged sources must not create duplicate indexed documents or call the embedding API. Changed sources replace their chunks; sources no longer in the manifest are removed.
+- Persist the Chroma index locally so it remains available after the process exits. The index records its embedding model; querying or ingesting with a different model fails with instructions to rebuild.
 
 ### FR-2: Shared question-answer pipeline
 
@@ -74,7 +73,9 @@ Record retrieval time and the SHA-256 of the Markdown text to support repeatabil
 
 - Instruct generation to answer only from retrieved chunks and to abstain when those chunks do not support an answer.
 - Include source citations with title, company, and source URL.
-- Do not present an unsupported answer as successful when the model cannot find supporting evidence.
+- Do not present an unsupported answer as successful when the model cannot find supporting evidence. An answer is an abstention when the model replies with the abstention token (anywhere in the reply) or cites no retrieved source; citations are the sources the answer cites by number (`[1]`, `[1][2]`, `[1, 2]`, `[1-3]`).
+- Number citations by source in order of first retrieval; the same numbers are used in the evidence prompt, CLI output, and UI.
+- If the index is missing, empty, or built with a different embedding model, fail with an explicit message (before any provider call) rather than abstaining. The CLI prints abstentions as `Abstained: ...` (exit 0) and errors to stderr (exit 1).
 
 ### FR-4: Minimal Streamlit UI
 
@@ -95,8 +96,8 @@ Record retrieval time and the SHA-256 of the Markdown text to support repeatabil
 
 | ID | Acceptance criterion | Verification |
 | --- | --- | --- |
-| AC-1 | A manifest contains 20–30 approved postmortems with required metadata, verified reuse terms or explicitly reviewed Dan Luu exceptions, and native or converted Markdown text. The gate reports verified and exception-approved counts separately and stops below 20 approved documents. Discovery never approves or replaces reviewed sources. | Review the manifest and run the corpus approval check and offline tests. |
-| AC-2 | `make ingest` fetches/caches only approved sources, converts approved HTML sources to Markdown, creates a persistent local Chroma index, and is safe to rerun without duplicating unchanged documents. | Run ingestion twice; inspect counts and index persistence. |
+| AC-1 | A reviewed manifest contains 20–30 English postmortems with required metadata (license fields null when unknown) and native or converted Markdown hashes. The gate reports entries with a recorded license and with unverified reuse terms separately, and stops below 20 valid entries. Discovery never edits the reviewed manifest. | Review the manifest and run `make verify-corpus` and the offline tests. |
+| AC-2 | `make ingest` fetches/caches only manifest sources, converts HTML sources to Markdown, creates a persistent local Chroma index with full source metadata, and is safe to rerun without duplicating unchanged documents. | Offline ingestion tests (real Chroma, mocked embeddings) plus running `make ingest` twice against the real corpus and comparing counts. |
 | AC-3 | `make ask QUESTION="..."` returns a generated answer with citations that map to source metadata. | Automated test with mocked provider calls, plus a manual API-backed smoke query. |
 | AC-4 | The shared pipeline is used by both CLI and UI; neither interface implements its own retrieval or generation logic. | Automated tests and code review of call paths. |
 | AC-5 | The generation instructions require evidence-grounded answers and abstention when retrieved context is insufficient. | Automated prompt/pipeline test with mocked abstention plus a manual unanswerable smoke query. No calibrated confidence threshold is claimed. |
@@ -107,15 +108,13 @@ Record retrieval time and the SHA-256 of the Markdown text to support repeatabil
 ## Implementation sequence
 
 1. Scaffold the Python project, dependencies, Makefile, and ignored local data paths.
-2. Implement the shared pipeline and offline tests with synthetic fixtures; keep real corpus ingestion disabled until source eligibility is verified.
-3. As an implementation task, discover candidates, verify source terms or explicitly review permitted Dan Luu exceptions, and prepare the source manifest. If fewer than 20 documents are approved, pause ingestion and report separate counts; do not extend the approved exceptions without user approval.
-4. Implement repeatable ingestion and persistent Chroma storage for approved manifest entries.
+2. Implement the shared pipeline and offline tests with synthetic fixtures.
+3. Discover candidates and prepare the reviewed source manifest. If fewer than 20 valid entries exist, pause ingestion and report counts.
+4. Implement repeatable ingestion and persistent Chroma storage for manifest entries.
 5. Add the CLI and verify citations and abstention behavior.
 6. Add the Streamlit UI using the same pipeline; capture a screenshot.
-7. Document local setup, API configuration, corpus restrictions, commands, and data flow.
+7. Document local setup, API configuration, corpus handling, commands, and data flow.
 
 ## Approval gate
 
-This document is approved for Phase 1. Do not begin implementation until the user directs that work to start. If a requirement or source constraint changes, update the spec and request approval before proceeding.
-
-The user explicitly approved retaining the Dan Luu license exception and converting reviewed linked HTML postmortems to Markdown. No broader crawling or automatic source approval is authorized.
+This document is approved for Phase 1, including the 2026-11-30 revision that removes license restrictions for this local prototype. If a requirement or source constraint changes, update the spec and request approval before proceeding. No broader crawling or automatic source approval is authorized: only manifest-listed sources are fetched, and new sources enter the manifest by explicit review.

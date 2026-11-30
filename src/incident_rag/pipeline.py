@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from chromadb import Collection, PersistentClient
+from chromadb.errors import NotFoundError
 from openai import OpenAI
 
 from incident_rag.paths import VECTOR_STORE_DIR
@@ -17,6 +18,7 @@ TOP_K = 5
 CHUNK_SIZE = 1_000
 CHUNK_OVERLAP = 200
 COLLECTION_NAME = "postmortems"
+EMBEDDING_MODEL_KEY = "embedding_model"
 
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 DEFAULT_GENERATION_MODEL = "gpt-6-luna"
@@ -32,11 +34,16 @@ use outside knowledge.
 """
 
 
+class IndexNotReadyError(RuntimeError):
+    """The local index is missing, empty, or built with another embedding model."""
+
+
 @dataclass(frozen=True)
 class Citation:
     title: str
     company: str
     source_url: str
+    number: int = 0  # Source number used in the evidence prompt and in answers.
 
     def describe(self) -> str:
         return f"{self.title} — {self.company} ({self.source_url})"
@@ -70,12 +77,34 @@ def chunk_text(text: str) -> list[str]:
     return chunks
 
 
-def _get_collection() -> Collection:
+def embedding_model() -> str:
+    return os.getenv("OPENAI_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
+
+
+def open_collection(*, create: bool = False) -> Collection:
+    """Open the persistent index, requiring it to match the embedding model."""
     client = PersistentClient(path=str(VECTOR_STORE_DIR))
-    return client.get_or_create_collection(
-        name=COLLECTION_NAME,
-        metadata={"hnsw:space": "cosine"},
-    )
+    model = embedding_model()
+    if create:
+        collection = client.get_or_create_collection(
+            name=COLLECTION_NAME,
+            metadata={"hnsw:space": "cosine", EMBEDDING_MODEL_KEY: model},
+        )
+    else:
+        try:
+            collection = client.get_collection(name=COLLECTION_NAME)
+        except NotFoundError as error:
+            raise IndexNotReadyError(
+                "No local index found; run `make ingest` first."
+            ) from error
+    built_with = (collection.metadata or {}).get(EMBEDDING_MODEL_KEY)
+    if built_with != model:
+        raise IndexNotReadyError(
+            f"The index was built with embedding model {built_with!r} but "
+            f"{model!r} is configured; restore that model or delete "
+            f"{VECTOR_STORE_DIR} and run `make ingest` again."
+        )
+    return collection
 
 
 def _required_metadata(metadata: dict[str, object], key: str) -> str:
@@ -118,6 +147,7 @@ def _retrieved_chunks(
                 title=_required_metadata(metadata, "title"),
                 company=_required_metadata(metadata, "company"),
                 source_url=source_url,
+                number=len(citations_by_url) + 1,
             )
             citations_by_url[source_url] = citation
         chunks.append(
@@ -135,26 +165,22 @@ def _unique_citations(chunks: list[RetrievedChunk]) -> list[Citation]:
 
 
 def _cited_sources(answer: str, citations: list[Citation]) -> list[Citation]:
-    """Return the sources the answer cites by number, in numeric order."""
-    numbers = {int(match) for match in re.findall(r"\[(\d+)\]", answer)}
+    """Return the sources cited as [1], [1, 2] or [1-3], in numeric order."""
+    ranges: list[tuple[int, int]] = []
+    for group in re.findall(r"\[(\d+(?:\s*[,\-–]\s*\d+)*)\]", answer):
+        for part in group.split(","):
+            bounds = [int(n) for n in re.split(r"\s*[\-–]\s*", part.strip())]
+            ranges.append((bounds[0], bounds[-1]))
     return [
         citation
-        for number, citation in enumerate(citations, start=1)
-        if number in numbers
+        for citation in citations
+        if any(low <= citation.number <= high for low, high in ranges)
     ]
 
 
 def _format_evidence(chunks: list[RetrievedChunk]) -> str:
-    citations = _unique_citations(chunks)
-    citation_numbers = {
-        citation.source_url: number
-        for number, citation in enumerate(citations, start=1)
-    }
     return "\n\n".join(
-        (
-            f"[{citation_numbers[chunk.citation.source_url]}] "
-            f"{chunk.citation.describe()}\n{chunk.text}"
-        )
+        f"[{chunk.citation.number}] {chunk.citation.describe()}\n{chunk.text}"
         for chunk in chunks
     )
 
@@ -164,17 +190,19 @@ def answer_question(question: str) -> AnswerResult:
     if not question.strip():
         raise ValueError("question must not be empty")
 
+    collection = open_collection()
+    if collection.count() == 0:
+        raise IndexNotReadyError("The local index is empty; run `make ingest` first.")
+
     client = OpenAI()
     embedding_response = client.embeddings.create(
-        model=os.getenv("OPENAI_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL),
+        model=embedding_model(),
         input=question,
     )
     if not embedding_response.data:
         raise RuntimeError("Embedding provider returned no embedding")
 
-    chunks = _retrieved_chunks(
-        _get_collection(), embedding_response.data[0].embedding
-    )
+    chunks = _retrieved_chunks(collection, embedding_response.data[0].embedding)
     if not chunks:
         return AnswerResult(
             answer=ABSTENTION_MESSAGE,
@@ -203,7 +231,7 @@ def answer_question(question: str) -> AnswerResult:
         raise RuntimeError("Generation provider returned no answer")
     answer = content.strip()
     cited = _cited_sources(answer, _unique_citations(chunks))
-    if answer == ABSTENTION_TOKEN or not cited:
+    if ABSTENTION_TOKEN in answer or not cited:
         return AnswerResult(
             answer=ABSTENTION_MESSAGE,
             citations=[],

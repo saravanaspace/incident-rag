@@ -1,14 +1,29 @@
-# 04: Ingest eligible postmortems into a persistent local index
+# 04: Ingest postmortems into a persistent local index
 
-**What to build:** A repeatable ingestion workflow that fetches only approved postmortems, caches their text locally, chunks them with source metadata, and persists them in a local Chroma index without duplication.
+**What to build:** A repeatable ingestion workflow that fetches the manifest's postmortems, caches their text locally, chunks them with source metadata, and persists them in a local Chroma index without duplication.
 
-**Blocked by:** 01: Scaffold the runnable Python project; 02: Build the shared evidence-grounded answer pipeline; 03: Verify the eligible postmortem corpus
+**Blocked by:** 01: Scaffold the runnable Python project; 02: Build the shared evidence-grounded answer pipeline; 03: Verify the postmortem corpus
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `make ingest` refuses to ingest sources that have not passed the corpus approval gate.
-- [ ] Approved source text is cached locally and is not committed to version control; approved HTML sources are converted to Markdown.
-- [ ] Indexed chunks retain title, company, canonical source URL, upstream format, license and license URL (null when unknown), approved-exception provenance, and any separate fetch URL.
-- [ ] The Chroma index persists after the process exits and is available to the answer pipeline.
-- [ ] Re-running ingestion for unchanged sources does not create duplicate indexed documents.
-- [ ] A run with fewer than 20 approved documents reports verified and exception-approved counts separately and does not ingest.
+- [x] `make ingest` refuses to ingest when the corpus gate (at least 20 valid manifest entries) is closed.
+- [x] Source text is cached locally (keyed by the fetched URL) and is not committed; HTML sources are converted to Markdown.
+- [x] Indexed chunks retain title, company, canonical source URL, upstream format, license and license URL (omitted when unknown), discovery URL, fetch URL, and the Markdown hash.
+- [x] The Chroma index persists after the process exits and is available to the answer pipeline; it records its embedding model and a mismatch fails clearly.
+- [x] Re-running ingestion for unchanged sources does not create duplicates or call the embedding API; changed sources are replaced and removed sources deleted.
+- [x] A run below the 20-document gate reports the counts and does not ingest.
+
+## Answer
+
+Implemented in [`ingest.py`](../../../src/incident_rag/ingest.py) with tests in
+[`test_ingest.py`](../../../tests/test_ingest.py) (real Chroma, mocked
+embeddings). Against the real corpus, all 26 sources fetch and convert with
+hashes matching the manifest (503 chunks); a second run reports 26 unchanged.
+The manual API-backed `make ingest` run remains part of issue 07.
+
+## Comments
+
+- Chia Markdown entries now carry a raw `fetch_url`; their `source_url` is the
+  GitHub page used for citations.
+- The cache is read and written as bytes: `read_text` normalizes CRLF line
+  endings and would change the hash.

@@ -2,6 +2,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import incident_rag.pipeline as pipeline
+import pytest
+from chromadb.errors import NotFoundError
 from pytest import MonkeyPatch
 
 
@@ -31,6 +33,8 @@ def _collection() -> Mock:
         ],
         "distances": [[0.2]],
     }
+    collection.count.return_value = 1
+    collection.metadata = {pipeline.EMBEDDING_MODEL_KEY: pipeline.embedding_model()}
     return collection
 
 
@@ -40,9 +44,7 @@ def _install_providers(monkeypatch: MonkeyPatch, client: Mock, collection: Mock)
     monkeypatch.setattr(
         pipeline,
         "PersistentClient",
-        Mock(return_value=SimpleNamespace(
-            get_or_create_collection=Mock(return_value=collection)
-        )),
+        Mock(return_value=SimpleNamespace(get_collection=Mock(return_value=collection))),
     )
 
 
@@ -72,6 +74,7 @@ def test_answer_question_returns_citations_and_scored_retrieved_chunks(
             title="Database Outage",
             company="Example Co",
             source_url="https://example.com/postmortem",
+            number=1,
         )
     ]
     assert result.retrieved_chunks == [
@@ -110,11 +113,11 @@ def test_answer_question_reports_model_abstention(monkeypatch: MonkeyPatch) -> N
 
 
 def test_answer_question_uses_configured_models(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_EMBEDDING_MODEL", "embedding-test")
+    monkeypatch.setenv("OPENAI_GENERATION_MODEL", "generation-test")
     client = _client()
     collection = _collection()
     _install_providers(monkeypatch, client, collection)
-    monkeypatch.setenv("OPENAI_EMBEDDING_MODEL", "embedding-test")
-    monkeypatch.setenv("OPENAI_GENERATION_MODEL", "generation-test")
 
     pipeline.answer_question("How did the service recover?")
 
@@ -154,3 +157,92 @@ def test_answer_question_abstains_when_answer_cites_no_retrieved_source(
     assert result.abstained is True
     assert result.citations == []
     assert result.retrieved_chunks
+
+
+def test_abstention_token_with_extra_text_or_citation_still_abstains(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    client = _client("INSUFFICIENT_EVIDENCE [1]")
+    _install_providers(monkeypatch, client, _collection())
+
+    result = pipeline.answer_question("What color was the server room?")
+
+    assert result.abstained is True
+    assert result.citations == []
+
+
+def _two_source_collection() -> Mock:
+    collection = _collection()
+    collection.query.return_value = {
+        "documents": [["First excerpt.", "Second excerpt.", "Third excerpt."]],
+        "metadatas": [
+            [
+                {"title": "A", "company": "Co A", "source_url": "https://a.example"},
+                {"title": "B", "company": "Co B", "source_url": "https://b.example"},
+                {"title": "A", "company": "Co A", "source_url": "https://a.example"},
+            ]
+        ],
+        "distances": [[0.1, 0.2, 0.3]],
+    }
+    return collection
+
+
+@pytest.mark.parametrize(
+    ("answer", "numbers"),
+    [("Both fit [1][2].", [1, 2]), ("Both fit [1, 2].", [1, 2]), ("Both fit [1-2].", [1, 2]),
+     ("Only B fits [2].", [2])],
+)
+def test_citations_are_numbered_by_source_and_parse_grouped_references(
+    monkeypatch: MonkeyPatch, answer: str, numbers: list[int]
+) -> None:
+    client = _client(answer)
+    _install_providers(monkeypatch, client, _two_source_collection())
+
+    result = pipeline.answer_question("Which incidents match?")
+
+    assert [citation.number for citation in result.citations] == numbers
+    prompt = client.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+    assert "[1] A — Co A (https://a.example)\nFirst excerpt." in prompt
+    assert "[2] B — Co B (https://b.example)\nSecond excerpt." in prompt
+    assert "[1] A — Co A (https://a.example)\nThird excerpt." in prompt
+
+
+def test_missing_index_fails_before_calling_providers(monkeypatch: MonkeyPatch) -> None:
+    client = _client()
+    monkeypatch.setattr(pipeline, "OpenAI", Mock(return_value=client))
+    monkeypatch.setattr(
+        pipeline,
+        "PersistentClient",
+        Mock(return_value=SimpleNamespace(get_collection=Mock(side_effect=NotFoundError("x")))),
+    )
+
+    with pytest.raises(pipeline.IndexNotReadyError, match="make ingest"):
+        pipeline.answer_question("Anything?")
+
+    client.embeddings.create.assert_not_called()
+
+
+def test_empty_index_fails_before_calling_providers(monkeypatch: MonkeyPatch) -> None:
+    client = _client()
+    collection = _collection()
+    collection.count.return_value = 0
+    _install_providers(monkeypatch, client, collection)
+
+    with pytest.raises(pipeline.IndexNotReadyError, match="empty"):
+        pipeline.answer_question("Anything?")
+
+    client.embeddings.create.assert_not_called()
+
+
+def test_index_built_with_another_embedding_model_is_rejected(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    client = _client()
+    collection = _collection()
+    collection.metadata = {pipeline.EMBEDDING_MODEL_KEY: "some-other-model"}
+    _install_providers(monkeypatch, client, collection)
+
+    with pytest.raises(pipeline.IndexNotReadyError, match="some-other-model"):
+        pipeline.answer_question("Anything?")
+
+    client.embeddings.create.assert_not_called()
