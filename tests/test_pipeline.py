@@ -381,3 +381,43 @@ def test_abstention_without_generation_has_zero_cost_and_cautious_wording(
     assert result.generation_seconds == 0.0
     assert "I couldn't find this in the corpus" in result.answer
     assert "retrieved postmortems do not support an answer" in result.answer
+
+
+def _retrying_answer(
+    monkeypatch: MonkeyPatch, responses: list[httpx2.Response], retries: str | None
+) -> Mock:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    if retries is None:
+        monkeypatch.delenv("OPENAI_MAX_RETRIES", raising=False)
+    else:
+        monkeypatch.setenv("OPENAI_MAX_RETRIES", retries)
+    _install_providers(monkeypatch, _client(), _collection())
+    transport = Mock(side_effect=responses)
+    http_client = httpx2.Client(transport=httpx2.MockTransport(transport))
+    monkeypatch.setattr(pipeline, "OpenAI", partial(OpenAI, http_client=http_client))
+    return transport
+
+
+def _throttled() -> httpx2.Response:
+    return httpx2.Response(429, headers={"retry-after": "0"}, json={"error": {"message": "slow"}})
+
+
+def test_generation_retries_429_then_succeeds(monkeypatch: MonkeyPatch) -> None:
+    ok = httpx2.Response(
+        200, json={"choices": [{"message": {"content": "Failover restored service [1]."}}]}
+    )
+    transport = _retrying_answer(monkeypatch, [_throttled()] * 3 + [ok], None)
+
+    result = pipeline.answer_question("How did the service recover?")
+
+    assert not result.abstained
+    assert transport.call_count == 4
+
+
+def test_generation_gives_up_after_the_configured_retries(monkeypatch: MonkeyPatch) -> None:
+    transport = _retrying_answer(monkeypatch, [_throttled()] * 10, "1")
+
+    with pytest.raises(Exception, match="429|Rate|slow"):
+        pipeline.answer_question("How did the service recover?")
+
+    assert transport.call_count == 2  # first attempt plus one retry

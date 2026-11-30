@@ -27,6 +27,8 @@ EMBEDDING_MODEL_KEY = "embedding_model"
 DEFAULT_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 DEFAULT_GENERATION_MODEL = "openai/gpt-oss-120b"
 DEFAULT_GENERATION_BASE_URL = "https://api.groq.com/openai/v1"
+# The client retries 429s and transient server errors, honouring Retry-After.
+DEFAULT_MAX_RETRIES = 4
 RETRIEVAL_MODES = ("vector",)
 DEFAULT_RETRIEVAL_MODE = "vector"
 ABSTENTION_TOKEN = "INSUFFICIENT_EVIDENCE"
@@ -79,6 +81,7 @@ class AnswerResult:
     retrieval_seconds: float = 0.0
     generation_seconds: float = 0.0
     cost_usd: float | None = None  # None means unavailable, never zero.
+    total_tokens: int | None = None  # Provider-reported usage; None when not reported.
 
 
 def format_metrics(result: AnswerResult) -> str:
@@ -127,10 +130,24 @@ def _chroma_client(factory: Callable[..., ClientAPI], path: str) -> ClientAPI:
 
 @lru_cache(maxsize=4)
 def _generation_client(
-    factory: Callable[..., OpenAI], base_url: str, api_key: str | None
+    factory: Callable[..., OpenAI], base_url: str, api_key: str | None, max_retries: int
 ) -> OpenAI:
     """Reuse one client (and its HTTP connection pool) across questions."""
-    return factory(base_url=base_url, api_key=api_key)
+    return factory(base_url=base_url, api_key=api_key, max_retries=max_retries)
+
+
+def _max_retries() -> int:
+    raw = os.getenv("OPENAI_MAX_RETRIES", "").strip()
+    try:
+        retries = int(raw)
+    except ValueError:
+        return DEFAULT_MAX_RETRIES
+    return retries if retries >= 0 else DEFAULT_MAX_RETRIES
+
+
+def _total_tokens(usage: Any) -> int | None:
+    total = getattr(usage, "total_tokens", None)
+    return total if isinstance(total, int) and not isinstance(total, bool) else None
 
 
 def open_collection(*, create: bool = False) -> Collection:
@@ -311,6 +328,7 @@ def answer_question(question: str) -> AnswerResult:
         OpenAI,
         os.getenv("OPENAI_BASE_URL", DEFAULT_GENERATION_BASE_URL),
         os.getenv("OPENAI_API_KEY"),
+        _max_retries(),
     ).chat.completions.create(
         model=model,
         messages=[
@@ -325,7 +343,9 @@ def answer_question(question: str) -> AnswerResult:
         ],
     )
     finished = time.perf_counter()
-    cost_usd = _estimated_cost(getattr(response, "usage", None), model)
+    usage = getattr(response, "usage", None)
+    cost_usd = _estimated_cost(usage, model)
+    total_tokens = _total_tokens(usage)
     if not response.choices:
         raise RuntimeError("Generation provider returned no choices")
     content = response.choices[0].message.content
@@ -343,6 +363,7 @@ def answer_question(question: str) -> AnswerResult:
             retrieval_seconds=retrieval_seconds,
             generation_seconds=finished - retrieved_at,
             cost_usd=cost_usd,
+            total_tokens=total_tokens,
         )
     return AnswerResult(
         answer=answer,
@@ -353,4 +374,5 @@ def answer_question(question: str) -> AnswerResult:
         retrieval_seconds=retrieval_seconds,
         generation_seconds=finished - retrieved_at,
         cost_usd=cost_usd,
+        total_tokens=total_tokens,
     )
