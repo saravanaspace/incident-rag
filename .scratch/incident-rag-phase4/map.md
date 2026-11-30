@@ -19,4 +19,4 @@ Spec: [spec.md](./spec.md). Docs-only phase on branch `phase4/docs`. Build 01 to
 
 ## Resolved
 
-None yet.
+- [01: Add README consistency checks](./issues/01-readme-consistency-checks.md): `tests/test_readme.py` (README checks and helper self-tests); the README checks stay red until 02 to 04 land.
