@@ -29,7 +29,7 @@ make hooks                       # once per clone: run `make test` before every 
 | `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores. The generation and vector-store clients are reused across questions. |
 | `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless 20–30 entries are valid. |
 | `make discover-corpus` | Proposes new candidates from Dan Luu's list (needs network). |
-| `make eval` | Planned for Phase 2; not implemented yet. |
+| `make eval` | Validates the eval set, scores retrieval (hit rate, MRR), then runs every question through the answer function one call at a time within the rate limits and reports abstention rate, false-abstention rate, latency, cost and failed calls. Writes `data/eval-latest.json`; exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation; `ARGS=--validate-only` only validates. |
 
 ## Configuration
 
@@ -38,6 +38,10 @@ make hooks                       # once per clone: run `make test` before every 
 | `OPENAI_API_KEY` | Generation provider key; with the default base URL this is a [Groq](https://console.groq.com/keys) key (required for `ask`, `ui`) | none |
 | `OPENAI_BASE_URL` | OpenAI-compatible generation endpoint | `https://api.groq.com/openai/v1` |
 | `OPENAI_GENERATION_MODEL` | Answer-generation model | `openai/gpt-oss-120b` |
+| `OPENAI_MAX_RETRIES` | Retries for 429 and transient server errors (honours `Retry-After`) | `4` |
+| `EVAL_REQUESTS_PER_MINUTE` | Eval pacing: requests in any one-minute window | `20` |
+| `EVAL_TOKENS_PER_MINUTE` | Eval pacing: tokens in any one-minute window (reported usage, else characters ÷ 4) | `6000` |
+| `EVAL_DAILY_TOKEN_BUDGET` | Eval stops cleanly and is marked incomplete at this many tokens per run; rerun later | `150000` |
 | `OPENAI_INPUT_PRICE_PER_M` | USD per million input tokens, used for the cost estimate | `0.15` (default model only) |
 | `OPENAI_OUTPUT_PRICE_PER_M` | USD per million output tokens, used for the cost estimate | `0.60` (default model only) |
 | `EMBEDDING_MODEL` | Local [fastembed](https://github.com/qdrant/fastembed) embedding model | `BAAI/bge-small-en-v1.5` |

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from incident_rag.corpus import load_manifest
-from incident_rag import pipeline
+from incident_rag import pacing, pipeline
 from incident_rag.paths import DATA_DIR, PROJECT_ROOT
 
 EVAL_SET_PATH = PROJECT_ROOT / "eval" / "eval_set.json"
@@ -239,9 +239,156 @@ def format_retrieval_report(results: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+DAILY_BUDGET_MESSAGE = (
+    "Daily token budget reached; progress and results so far were written. "
+    "Rerun later (the provider's daily allowance resets) to cover the remaining questions."
+)
+
+
+def _mean_or_none(values: Sequence[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def _answer_metrics(rows: Sequence[dict[str, Any]], failed: int) -> dict[str, Any]:
+    done = [r for r in rows if r["status"] == "ok"]
+    unanswerable = [r for r in done if r["category"] == Category.UNANSWERABLE.value]
+    answerable = [r for r in done if r["category"] != Category.UNANSWERABLE.value]
+    abstained_u = sum(r["abstained"] for r in unanswerable)
+    abstained_a = sum(r["abstained"] for r in answerable)
+    latencies = [r["latency_seconds"] for r in done]
+    costs = [r["cost_usd"] for r in done if r["cost_usd"] is not None]
+    return {
+        "unanswerable": {
+            "count": len(unanswerable),
+            "abstained": abstained_u,
+            "abstention_rate": abstained_u / len(unanswerable) if unanswerable else None,
+        },
+        "answerable": {
+            "count": len(answerable),
+            "abstained": abstained_a,
+            "false_abstention_rate": abstained_a / len(answerable) if answerable else None,
+        },
+        "latency_seconds": {"mean": _mean_or_none(latencies), "max": max(latencies, default=None)},
+        "cost_usd": {"total": sum(costs), "known": len(costs), "unknown": len(done) - len(costs)},
+        "tokens": sum(r["tokens"] for r in done if r["tokens"] is not None),
+        "failed": failed,
+    }
+
+
+def run_answer_eval(
+    questions: Sequence[EvalQuestion],
+    *,
+    eval_path: Path = EVAL_SET_PATH,
+    results_path: Path | None = None,
+    mode: str = pipeline.DEFAULT_RETRIEVAL_MODE,
+    retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] = pipeline.retrieve,
+    answer: Callable[[str], pipeline.AnswerResult] | None = None,
+    pacer: pacing.Pacer | None = None,
+) -> dict[str, Any]:
+    """Run retrieval scoring, then every question through the shared answer function."""
+    pacer = pacer or pacing.Pacer.from_env()
+    answer = answer or pipeline.answer_question
+    retrieved: dict[str, Sequence[pipeline.RetrievedChunk]] = {}
+
+    def recording_retrieve(text: str, retrieval_mode: str) -> Sequence[pipeline.RetrievedChunk]:
+        retrieved[text] = retrieve(text, retrieval_mode)
+        return retrieved[text]
+
+    results = run_retrieval_eval(
+        questions, eval_path=eval_path, mode=mode, retrieve=recording_retrieve
+    )
+    rows: list[dict[str, Any]] = []
+    failures: list[dict[str, str]] = []
+    not_run: list[dict[str, str]] = []
+    stop_reason: str | None = None
+    for question in questions:
+        base = {"id": question.id, "category": question.category.value}
+        if stop_reason:
+            not_run.append(base)
+            continue
+        estimate = pacing.estimate_tokens(
+            pipeline.SYSTEM_PROMPT,
+            question.question,
+            pipeline._format_evidence(list(retrieved.get(question.question, ()))),
+        )
+        if pacer.budget_reached(estimate):
+            stop_reason = "daily token budget reached"
+            not_run.append(base)
+            continue
+        pacer.wait_for(estimate)
+        try:
+            result = answer(question.question)
+        except Exception as error:  # a provider failure must not abort the run
+            pacer.record(None)
+            failures.append({**base, "stage": "answer", "error": f"{type(error).__name__}: {error}"})
+            rows.append({**base, "status": "failed"})
+            continue
+        pacer.record(result.total_tokens)
+        rows.append(
+            {
+                **base,
+                "status": "ok",
+                "abstained": result.abstained,
+                "latency_seconds": result.latency_seconds,
+                "cost_usd": result.cost_usd,
+                "tokens": result.total_tokens,
+            }
+        )
+
+    incomplete = bool(failures or not_run)
+    results["kind"] = "answer-level"
+    results["status"] = "incomplete" if incomplete else "complete"
+    results["answers"] = {
+        "metrics": _answer_metrics(rows, len(failures)),
+        "questions": rows,
+        "failures": failures,
+        "not_run": not_run,
+        "stop_reason": stop_reason,
+        "message": DAILY_BUDGET_MESSAGE if stop_reason else None,
+        "limits": {
+            "requests_per_minute": pacer.requests_per_minute,
+            "tokens_per_minute": pacer.tokens_per_minute,
+            "daily_token_budget": pacer.daily_token_budget,
+        },
+    }
+    if results_path is not None:
+        results_path.parent.mkdir(parents=True, exist_ok=True)
+        results_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    return results
+
+
+def format_answer_report(results: dict[str, Any]) -> str:
+    answers = results["answers"]
+    m = answers["metrics"]
+    latency, cost = m["latency_seconds"], m["cost_usd"]
+    lines = [format_retrieval_report(results), ""]
+    if results["status"] != "complete":
+        lines.append("Status: INCOMPLETE — do not read these results as a full run.")
+    lines += [
+        "Answer-level eval:",
+        f"  Abstention rate (unanswerable, n={m['unanswerable']['count']}): "
+        f"{_pct(m['unanswerable']['abstention_rate'])}",
+        f"  False-abstention rate (answerable, n={m['answerable']['count']}): "
+        f"{_pct(m['answerable']['false_abstention_rate'])}",
+        f"  Latency: mean {_pct(latency['mean'])} s, max {_pct(latency['max'])} s",
+        f"  Estimated cost: ${cost['total']:.6f} ({cost['unknown']} answers without a price)",
+        f"  Tokens used: {m['tokens']}",
+        f"Failed calls: {m['failed']}",
+    ]
+    lines += [f"  {f['id']} ({f['stage']}): {f['error']}" for f in answers["failures"]]
+    if answers["not_run"]:
+        lines.append(f"Not run: {', '.join(q['id'] for q in answers['not_run'])}")
+    if answers["message"]:
+        lines.append(answers["message"])
+    return "\n".join(lines)
+
+
 def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Validate the eval set.")
+    parser = argparse.ArgumentParser(description="Validate the eval set and score retrieval and answers.")
     parser.add_argument("--path", type=Path, default=EVAL_SET_PATH, help="eval set JSON file")
+    parser.add_argument(
+        "--validate-only", action="store_true", help="validate the eval set and stop"
+    )
     parser.add_argument(
         "--retrieval-only",
         action="store_true",
@@ -254,6 +401,8 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
         print(f"Invalid eval set: {error}", file=sys.stderr)
         return 1
     print(format_summary(questions))
+    if args.validate_only:
+        return 0
     if args.retrieval_only:
         try:
             results = run_retrieval_eval(
@@ -264,7 +413,15 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
             return 1
         print(format_retrieval_report(results))
         print(f"Results written to {RESULTS_PATH}")
-    return 0
+        return 0
+    try:
+        results = run_answer_eval(questions, eval_path=args.path, results_path=RESULTS_PATH)
+    except pipeline.IndexNotReadyError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(format_answer_report(results))
+    print(f"Results written to {RESULTS_PATH}")
+    return 0 if results["status"] == "complete" else 2
 
 
 if __name__ == "__main__":

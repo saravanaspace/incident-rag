@@ -29,3 +29,4 @@ branch (Bundle A), pass the baseline gate (07), then build 08–10 (Bundle B).
     [CLI](../../src/incident_rag/cli.py), [UI](../../src/incident_rag/ui.py).
 - [02: Add a validated eval set](./issues/02-eval-set-and-validator.md): `src/incident_rag/eval.py`, `eval/eval_set.json`, `tests/test_eval.py`, `Makefile`.
 - [03: Retrieval-only eval for vector mode](./issues/03-retrieval-only-eval-for-vector-mode.md): `src/incident_rag/pipeline.py`, `src/incident_rag/eval.py`, `tests/test_eval.py`.
+- [04: Answer-level eval with rate-limit friendliness](./issues/04-answer-level-eval-with-rate-limit-friendliness.md): `src/incident_rag/eval.py`, `src/incident_rag/pacing.py`, `src/incident_rag/pipeline.py`, `tests/test_eval.py`, `tests/test_pacing.py`.
