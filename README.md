@@ -216,15 +216,70 @@ _Written in tickets 03/04._
 
 ## What failed
 
-_Written in tickets 03/04._
+Real problems from this project's history, each with what was done and what
+remains.
+
+- **Free-tier token limits stopped the complete two-mode eval.** Each answer
+  call carries five chunks, so the free tier's tokens-per-minute and daily
+  limits, not request counts, were the binding constraint. Done: `make eval`
+  paces calls, stops cleanly at a daily token budget, resumes saved progress and
+  reuses answers for identical retrievals. Remains: the answer-level and judge
+  run for both modes was never finished, so the default mode was chosen on
+  retrieval-only results and its answer-level effect is unverified.
+  Evidence: [Phase 2 acceptance report](docs/evidence/phase2-acceptance.md),
+  [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md) and
+  [open ticket 11](.scratch/incident-rag-phase2/issues/11-complete-two-mode-api-eval.md).
+- **Chroma's approximate candidates made hybrid MRR vary between processes.**
+  Vector candidates beyond roughly the top six differ per process for the same
+  query, so hybrid MRR moves by about ±0.02 between runs. Done: the default was
+  decided on hit rate, which held in every run, and the variance is documented.
+  Remains: it is not pinned down, so small MRR differences should not be read as
+  real. Evidence: [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md).
+- **The model emitted citation markers that were not `[n]`.** It wrote forms
+  like `【1†…】`, which the parser did not read, so valid answers counted as
+  abstentions and the first baseline attempt was discarded. Done: the parser
+  accepts that form and the prompt requires plain square brackets. Remains: any
+  other marker style is read as "cites nothing" and becomes an abstention.
+  Evidence: [vector baseline ticket](.scratch/incident-rag-phase2/issues/07-run-and-commit-vector-only-baseline.md).
+- **False abstentions on answerable questions.** In the vector baseline a few
+  answerable questions (f07, f14 and x02) got an abstention. Remains: the
+  repository records no per-question diagnosis and chunking and top-k were not
+  tuned. Hybrid's effect on false abstentions was never measured, because that
+  needs the unfinished answer-level run. Evidence: [vector baseline record](eval/baselines/vector-baseline.json).
+- **Unanswerable questions still retrieve plausible chunks.** Retrieval always
+  returns the top five chunks, so an out-of-corpus question gets nearby
+  postmortems. Abstention relies on the prompt and the citation check. Most
+  unanswerable questions abstained, but one (u01) was answered, which counts as
+  incorrect. Remains: there is no relevance cutoff or calibrated threshold.
+  Evidence: [vector baseline ticket](.scratch/incident-rag-phase2/issues/07-run-and-commit-vector-only-baseline.md)
+  and [record](eval/baselines/vector-baseline.json).
 
 ## Tradeoffs
 
-_Written in tickets 03/04._
+| Choice | Gained | Given up | Where decided |
+| --- | --- | --- | --- |
+| Local embeddings (fastembed `bge-small-en-v1.5`) over a hosted embedding API | No key or cost for ingest; corpus text never leaves the machine | A one-time model download; no comparison with a hosted model; changing the model means deleting the index and re-ingesting | [ADR 0002](docs/adr/0002-local-embeddings-and-groq-generation.md) |
+| Groq free tier (`openai/gpt-oss-120b`) over a paid model | Nothing to pay; an OpenAI-compatible endpoint, with model and URL overridable | Tight token limits that stretch a full eval over days and left it unfinished; no paid model was compared | [ADR 0002](docs/adr/0002-local-embeddings-and-groq-generation.md), [acceptance report](docs/evidence/phase2-acceptance.md) |
+| Fixed chunking (1,000 characters, 200 overlap) and top five over tuning | One documented setting, so eval numbers describe one configuration | Any gain from other sizes or a different top-k; retrieval mode is the only setting that varies | [Phase 1 spec](.scratch/incident-rag-phase1/spec.md) |
+| BM25 built in memory over a search service | No new dependency, store or re-ingestion; built from the stored chunks | Rebuilt per process and only simple lowercase word splitting; fine for 26 documents, not for a large corpus | [Hybrid ticket](.scratch/incident-rag-phase2/issues/08-hybrid-retrieval-and-two-mode-eval.md) |
+| Local Chroma index over a managed vector store | Nothing to host; the index stays on the machine, as [ADR 0001](docs/adr/0001-drop-license-eligibility-for-local-prototype.md) requires | Sharing, concurrent use and access control; approximate candidates that vary between processes | [Phase 1 spec](.scratch/incident-rag-phase1/spec.md) |
+| Abstention by prompt and citation over a calibrated threshold | No labelled calibration data needed; abstains on `INSUFFICIENT_EVIDENCE` or when nothing is cited | A confidence score; some false abstentions and one answered unanswerable question | [Phase 1 spec](.scratch/incident-rag-phase1/spec.md), [baseline ticket](.scratch/incident-rag-phase2/issues/07-run-and-commit-vector-only-baseline.md) |
 
 ## Scaling further
 
-_Written in tickets 03/04._
+**None of this is built.** It is a sketch of the path beyond a local prototype,
+not a roadmap or a commitment. The Phase 3 stretch goals (incremental indexing,
+PII handling, access controls and an audit log) were not attempted; they are the
+natural next steps (see [Project status](#project-status-and-further-reading)).
+
+- **Corpus size** (not built): 26 documents fit in memory and a local index; a larger corpus would stress both.
+- **Incremental indexing** (not built): `make ingest` skips unchanged sources, but there is no streaming or scheduled update.
+- **A real search backend** (not built): replace the in-memory BM25 and local Chroma index with a service.
+- **Reranking and query rewriting** (not built): retrieval is one pass, with no second-stage ranking or rewritten queries.
+- **Access control and PII handling** (not built): every document is visible to every question and nothing is redacted.
+- **Caching and rate limits** (not built): no answer cache; only the eval is paced.
+- **Observability** (not built): no tracing, metrics or audit log beyond per-answer latency and cost.
+- **Eval at scale** (not built): the eval set is 35 questions run on demand, and the *Judge* is approximate.
 
 ## Corpus and licensing
 
