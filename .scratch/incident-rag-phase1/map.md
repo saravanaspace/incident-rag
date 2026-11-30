@@ -24,6 +24,10 @@
   - Context: [UI](../../src/incident_rag/ui.py),
     [tests](../../tests/test_cli_ui.py).
 
+- [07: Document and verify the Phase 1 workflow](./issues/07-document-and-verify-phase1-workflow.md)
+  - Context: [README](../../README.md),
+    [UI walkthrough screenshot](../../docs/evidence/ui-walkthrough.png).
+
 ## Deferred
 
 Known gaps left out of Phase 1 on purpose; address them later.
@@ -41,10 +45,3 @@ Known gaps left out of Phase 1 on purpose; address them later.
   says to create them when decisions are resolved. Candidate ADR: dropping the
   license restriction for the local prototype. Candidate terms: "licensed",
   "unverified reuse terms", "citation", "abstention".
-- **Manual API-backed checks and UI screenshot** are tracked in issue 07.
-
-## Open
-
-- [07: Document and verify the Phase 1 workflow](./issues/07-document-and-verify-phase1-workflow.md)
-  - Documentation is done; the manual API-backed checks and UI screenshot need
-    `OPENAI_API_KEY`.

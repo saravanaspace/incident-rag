@@ -108,6 +108,8 @@ uv run python -m incident_rag.discover --limit 24 --output data/corpus-candidate
 
 ## Manual smoke test
 
+Last verified 2026-11-30; see [`ui-walkthrough.png`](docs/evidence/ui-walkthrough.png).
+
 Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in `.env`:
 
 1. `make ingest`, then run it again; the second run should report every

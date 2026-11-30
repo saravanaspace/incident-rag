@@ -10,7 +10,7 @@
 - [x] The CLI delegates retrieval and generation to the shared pipeline rather than implementing business logic itself.
 - [x] Output includes the answer and numbered citations that map to source metadata.
 - [x] Unsupported questions produce an explicit `Abstained:` message rather than a success-shaped unsupported answer.
-- [ ] A manual API-backed smoke query runs with user-provided environment credentials and no committed secrets (tracked in issue 07).
+- [x] A manual API-backed smoke query runs with user-provided environment credentials and no committed secrets (recorded in issue 07).
 
 ## Answer
 
