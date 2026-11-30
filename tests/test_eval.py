@@ -220,3 +220,19 @@ def test_main_retrieval_only_runs_without_generation_key(
     assert code == 0
     assert "hit rate" in out and "MRR" in out
     assert (tmp_path / "latest.json").exists()
+
+
+def test_load_results_reads_single_mode_file_and_rejects_bad_files(tmp_path: Path) -> None:
+    from incident_rag import eval_results as er
+
+    with pytest.raises(er.ResultsMissingError):
+        er.load_results(tmp_path / "none.json")
+    bad = tmp_path / "bad.json"
+    bad.write_text("[1]")
+    with pytest.raises(er.ResultsUnreadableError):
+        er.load_results(bad)
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps({"mode": "vector", "status": "complete", "metrics": {"a": {"b": 1.0}}}))
+    results = er.load_results(good)
+    assert results.complete and list(results.modes) == ["vector"]
+    assert er.flatten_metrics(results.modes["vector"]["metrics"]) == {"a.b": "1.000"}
