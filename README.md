@@ -26,8 +26,8 @@ make hooks                       # once per clone: run `make test` before every 
 | --- | --- |
 | `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without re-embedding, changed sources are replaced, and sources removed from the manifest are deleted. |
 | `make ask QUESTION="..."` | Answers one question and prints the answer and numbered sources. An abstention prints `Abstained: ...`. Errors (no index, no credentials) print `error: ...` and exit 1. |
-| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. Each answer has a "Retrieved chunks" panel with scores. |
-| `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero below 20 valid entries. |
+| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. Each answer has a "Retrieved chunks" panel with scores. The generation and vector-store clients are reused across questions. |
+| `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless 20–30 entries are valid. |
 | `make discover-corpus` | Proposes new candidates from Dan Luu's list (needs network). |
 | `make eval` | Planned for Phase 2; not implemented yet. |
 
@@ -91,8 +91,7 @@ Each entry records `title`, `company`, canonical `source_url`, `license`,
 `reuse_policy_covers_text`, `retrieved_at`, the `content_sha256` of the
 native or converted Markdown, optional `discovery_url`, and `fetch_url` when the
 download location differs from the canonical URL (an archive snapshot or a raw
-GitHub URL). Ingestion is enabled only when at least 20 entries are valid; the
-target is 20–30. If the cached or fetched text no longer matches
+GitHub URL). Ingestion is enabled only when 20 to 30 entries are valid. If the cached or fetched text no longer matches
 `content_sha256`, ingestion still indexes it and warns; delete that file in
 `data/cache/` to refetch.
 

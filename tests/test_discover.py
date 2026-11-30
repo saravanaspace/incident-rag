@@ -2,7 +2,6 @@ import urllib.request
 from email.message import Message
 from io import BytesIO
 from pathlib import Path
-from urllib.error import URLError
 
 import incident_rag.corpus as corpus
 import incident_rag.discover as discover
@@ -120,14 +119,14 @@ def test_discovery_refuses_to_replace_existing_manifests(
     assert output.read_text() == "existing data"
 
 
-def test_discovery_logs_unreachable_pages_and_continues(
+def test_discovery_logs_unreachable_and_reset_pages_and_continues(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def fake_fetch(url: str) -> discover.FetchedSource:
         if url == discover.LIST_URL:
             return discover.FetchedSource(LISTING, corpus.SourceFormat.MARKDOWN)
         if url == "https://acme.example/a":
-            raise URLError("unreachable")
+            raise ConnectionResetError("connection reset")
         return discover.FetchedSource(
             "<article><h1>Outage</h1><p>" + "incident " * 200 + "</p></article>",
             corpus.SourceFormat.HTML,
@@ -137,7 +136,7 @@ def test_discovery_logs_unreachable_pages_and_continues(
     candidates = discover.discover(1)
     assert len(candidates) == 1
     assert candidates[0].company == "Beta"
-    assert "skip https://acme.example/a: <urlopen error unreachable>" in capsys.readouterr().err
+    assert "skip https://acme.example/a: connection reset" in capsys.readouterr().err
 
 
 def test_unexpected_discovery_errors_are_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:

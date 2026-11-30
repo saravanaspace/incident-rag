@@ -21,6 +21,7 @@ from incident_rag.paths import PROJECT_ROOT
 MANIFEST_PATH = PROJECT_ROOT / "corpus" / "manifest.json"
 DAN_LUU_DISCOVERY_URL = "https://github.com/danluu/post-mortems"
 MIN_APPROVED_DOCUMENTS = 20
+MAX_APPROVED_DOCUMENTS = 30
 REQUIRED_METADATA_FIELDS = ("title", "company", "source_url")
 
 
@@ -72,7 +73,7 @@ class CorpusReport:
 
     @property
     def ingestion_enabled(self) -> bool:
-        return self.approved_count >= MIN_APPROVED_DOCUMENTS
+        return MIN_APPROVED_DOCUMENTS <= self.approved_count <= MAX_APPROVED_DOCUMENTS
 
 
 def content_hash(text: str) -> str:
@@ -224,7 +225,7 @@ def save_manifest(candidates: Sequence[CandidateDocument], path: Path) -> None:
 
 
 def require_ingestion_enabled(path: Path = MANIFEST_PATH) -> tuple[CandidateDocument, ...]:
-    """Return the approved documents, or raise when fewer than 20 are approved."""
+    """Return the approved documents, or raise unless 20 to 30 are approved."""
     report = evaluate_corpus(load_manifest(path))
     if not report.ingestion_enabled:
         raise RuntimeError(format_report(report))
@@ -237,7 +238,7 @@ def format_report(report: CorpusReport) -> str:
         f"{report.licensed_count} documents with a recorded license; "
         f"{len(report.unlicensed)} with unverified reuse terms.",
         f"Approved {report.approved_count} of {MIN_APPROVED_DOCUMENTS} required "
-        f"documents; ingestion {status}.",
+        f"documents (at most {MAX_APPROVED_DOCUMENTS}); ingestion {status}.",
     ]
     for label, candidates in (("licensed", report.licensed), ("unlicensed", report.unlicensed)):
         for candidate in candidates:

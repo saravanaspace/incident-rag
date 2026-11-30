@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-import urllib.error
 import urllib.request
 from collections import deque
 from collections.abc import Sequence
@@ -157,7 +156,7 @@ def discover(limit: int) -> list[CandidateDocument]:
             break
         try:
             source = fetch(entry.url)
-        except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        except (OSError, ValueError) as error:
             print(f"skip {entry.url}: {error}", file=sys.stderr)
             continue
         if source.format == SourceFormat.HTML:

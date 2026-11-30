@@ -64,6 +64,8 @@ def test_invalid_candidates_report_reason(changes: dict[str, object], problem: s
 def test_gate_requires_twenty_approved_documents() -> None:
     assert not corpus.evaluate_corpus(_many(19)).ingestion_enabled
     assert corpus.evaluate_corpus(_many(20)).ingestion_enabled
+    assert corpus.evaluate_corpus(_many(30)).ingestion_enabled
+    assert not corpus.evaluate_corpus(_many(31)).ingestion_enabled
 
 
 def test_gate_counts_unlicensed_documents_but_not_invalid_or_duplicates() -> None:
@@ -104,6 +106,11 @@ def test_require_ingestion_enabled_blocks_below_threshold(tmp_path: Path) -> Non
     assert approved == tuple(candidates)
 
 
+def test_require_ingestion_enabled_blocks_above_maximum(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="Approved 31 of 20 required documents \\(at most 30\\)"):
+        corpus.require_ingestion_enabled(_write(tmp_path / "m.json", _many(31)))
+
+
 def test_main_exit_code_reflects_gate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert corpus.main([str(_write(tmp_path / "m.json", _many(20)))]) == 0
     assert corpus.main([str(_write(tmp_path / "n.json", _many(2)))]) == 1
@@ -113,7 +120,7 @@ def test_main_exit_code_reflects_gate(tmp_path: Path, capsys: pytest.CaptureFixt
 def test_committed_manifest_passes_the_gate() -> None:
     report = corpus.evaluate_corpus(corpus.load_manifest())
     assert report.rejected == ()
-    assert corpus.MIN_APPROVED_DOCUMENTS <= report.approved_count <= 30
+    assert corpus.MIN_APPROVED_DOCUMENTS <= report.approved_count <= corpus.MAX_APPROVED_DOCUMENTS
     assert report.licensed
     assert report.unlicensed
 
