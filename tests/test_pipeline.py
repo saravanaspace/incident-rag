@@ -1,9 +1,12 @@
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import httpx2
 import incident_rag.pipeline as pipeline
 import pytest
 from chromadb.errors import NotFoundError
+from openai import OpenAI
 from pytest import MonkeyPatch
 
 
@@ -121,6 +124,38 @@ def test_answer_question_uses_configured_models(monkeypatch: MonkeyPatch) -> Non
 
     assert pipeline.embedding_model() == "embedding-test"
     assert client.chat.completions.create.call_args.kwargs["model"] == "generation-test"
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected_url"),
+    [
+        (None, "https://api.groq.com/openai/v1/chat/completions"),
+        ("https://generation.example/v1", "https://generation.example/v1/chat/completions"),
+    ],
+)
+def test_answer_question_uses_default_or_configured_generation_endpoint(
+    monkeypatch: MonkeyPatch, base_url: str | None, expected_url: str
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    if base_url is None:
+        monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("OPENAI_BASE_URL", base_url)
+    _install_providers(monkeypatch, _client(), _collection())
+    transport = Mock(
+        return_value=httpx2.Response(
+            200, json={"choices": [{"message": {"content": "Failover restored service [1]."}}]}
+        )
+    )
+
+    with httpx2.Client(transport=httpx2.MockTransport(transport)) as http_client:
+        monkeypatch.setattr(pipeline, "OpenAI", partial(OpenAI, http_client=http_client))
+
+        result = pipeline.answer_question("How did the service recover?")
+
+    assert result.answer == "Failover restored service [1]."
+    transport.assert_called_once()
+    assert str(transport.call_args.args[0].url) == expected_url
 
 
 def test_answer_question_abstains_without_calling_generation_when_nothing_is_retrieved(

@@ -24,6 +24,7 @@ EMBEDDING_MODEL_KEY = "embedding_model"
 
 DEFAULT_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 DEFAULT_GENERATION_MODEL = "openai/gpt-oss-120b"
+DEFAULT_GENERATION_BASE_URL = "https://api.groq.com/openai/v1"
 ABSTENTION_TOKEN = "INSUFFICIENT_EVIDENCE"
 ABSTENTION_MESSAGE = "I couldn't find supporting evidence in the retrieved documents."
 
@@ -218,7 +219,9 @@ def answer_question(question: str) -> AnswerResult:
             abstained=True,
         )
 
-    response = OpenAI().chat.completions.create(
+    response = OpenAI(
+        base_url=os.getenv("OPENAI_BASE_URL", DEFAULT_GENERATION_BASE_URL)
+    ).chat.completions.create(
         model=os.getenv("OPENAI_GENERATION_MODEL", DEFAULT_GENERATION_MODEL),
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
