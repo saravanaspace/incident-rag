@@ -250,6 +250,12 @@ class _Clock:
         self.now += seconds
 
 
+def _judged(correctness: int = 2, faithfulness: int = 2, cost: float | None = 0.0005) -> Any:
+    from incident_rag.judge import JudgeResult
+
+    return JudgeResult(correctness, faithfulness, tokens=400, cost_usd=cost)
+
+
 def _run(
     tmp_path: Path,
     behaviour: dict[str, Any],
@@ -257,12 +263,26 @@ def _run(
     rpm: int = 20,
     tpm: int = 60_000,
     budget: int = 150_000,
+    judge_behaviour: dict[str, Any] | None = None,
+    judge_calls: list[str] | None = None,
+    progress: bool = False,
+    fresh: bool = False,
+    announce: Any = None,
 ) -> tuple[dict[str, Any], list[str], _Clock]:
     from incident_rag.pacing import Pacer
 
     eval_path = _synthetic_set(tmp_path)
     clock = _Clock()
     calls: list[str] = []
+    judge_behaviour = judge_behaviour or {}
+    judged_questions = judge_calls if judge_calls is not None else []
+
+    def judge(question: str, answer: str, sources: Any, chunks: Any) -> Any:
+        judged_questions.append(question)
+        outcome = judge_behaviour.get(question, _judged())
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
 
     def answer(question: str) -> Any:
         calls.append(question)
@@ -276,7 +296,12 @@ def _run(
         eval_path=eval_path,
         results_path=tmp_path / "latest.json",
         answer=answer,
+        judge=judge,
         pacer=Pacer(rpm, tpm, budget, clock=clock, sleep=clock.sleep),
+        judge_pacer=Pacer(rpm, tpm, budget, clock=clock, sleep=clock.sleep),
+        progress_path=tmp_path / "progress.json" if progress else None,
+        fresh=fresh,
+        announce=announce,
     )
     return results, calls, clock
 
@@ -356,13 +381,143 @@ def test_plain_main_runs_the_answer_level_pass_and_exits_nonzero_when_incomplete
         return _answer(False)
 
     monkeypatch.setattr(pipeline, "answer_question", answer)
+    monkeypatch.setattr(
+        "incident_rag.judge.judge_answer", lambda *args, **kwargs: _judged()
+    )
     monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
+    monkeypatch.setattr(evalset, "PROGRESS_PATH", tmp_path / "progress.json")
 
     code = evalset.main(["--path", str(_synthetic_set(tmp_path))], known_sources=set(SRC.values()))
 
     out = capsys.readouterr().out
     assert code == 2
     assert "Abstention rate" in out and "Failed calls: 2" in out
+
+
+# --- judge pass and resumable runs ---------------------------------------
+
+
+def test_judge_scores_are_means_over_judged_non_abstained_answers_and_cost_is_separate(
+    tmp_path: Path, index: None
+) -> None:
+    # f2 and u1 abstain (not judged); u1 is unanswerable. f1 scores 2/1, f3 0/0, x1 1/2.
+    judge_behaviour = {"near a": _judged(2, 1)}
+    judge_calls: list[str] = []
+
+    results, _, _ = _run(
+        tmp_path,
+        {"near c": _answer(True)},
+        judge_behaviour=judge_behaviour,
+        judge_calls=judge_calls,
+    )
+
+    assert judge_calls == ["near a", "near a", "near a"]
+    judge = results["judge"]
+    assert judge["label"] == "approximate"
+    assert judge["metrics"]["judged"] == 3 and judge["metrics"]["failed"] == 0
+    assert judge["metrics"]["correctness_mean"] == 2.0 and judge["metrics"]["faithfulness_mean"] == 1.0
+    assert judge["metrics"]["cost_usd"]["total"] == pytest.approx(0.0015)
+    assert results["answers"]["metrics"]["cost_usd"]["total"] == pytest.approx(0.005)
+    assert "judge" not in json.dumps(results["metrics"])  # retrieval metrics untouched
+    assert results["status"] == "complete"
+
+
+def test_non_abstained_answer_to_unanswerable_question_gets_correctness_zero(
+    tmp_path: Path, index: None
+) -> None:
+    results, _, _ = _run(tmp_path, {})  # u1 does not abstain; the fake judge says 2/2
+
+    by_id = {q["id"]: q for q in results["judge"]["questions"]}
+    assert by_id["u1"]["correctness"] == 0 and by_id["u1"]["faithfulness"] == 2
+    assert by_id["f1"]["correctness"] == 2
+    assert results["judge"]["metrics"]["correctness_mean"] == pytest.approx(8 / 5)
+    assert results["judge"]["metrics"]["faithfulness_mean"] == 2.0
+
+
+def test_failed_judge_call_is_recorded_and_excluded_only_from_judge_metrics(
+    tmp_path: Path, index: None
+) -> None:
+    results, calls, _ = _run(tmp_path, {}, judge_behaviour={"near c": RuntimeError("bad judge")})
+
+    assert len(calls) == 5
+    failures = results["answers"]["failures"]
+    assert failures == []
+    judge_failures = results["judge"]["failures"]
+    assert [(f["id"], f["stage"]) for f in judge_failures] == [("f2", "judge"), ("u1", "judge")]
+    assert results["judge"]["metrics"]["judged"] == 3
+    assert results["judge"]["metrics"]["failed"] == 2
+    assert results["answers"]["metrics"]["answerable"]["count"] == 4
+    assert results["status"] == "incomplete"
+    assert results["metrics"]["overall"]["hit_rate"] == 0.75
+    assert "Judge failures: 2" in evalset.format_answer_report(results)
+
+
+def test_resume_reuses_completed_stages_and_retries_only_failures(
+    tmp_path: Path, index: None
+) -> None:
+    first, calls1, _ = _run(
+        tmp_path, {"near c": RuntimeError("down")}, progress=True
+    )
+    assert len(calls1) == 5 and first["status"] == "incomplete"
+
+    judge_calls: list[str] = []
+    second, calls2, _ = _run(tmp_path, {}, progress=True, judge_calls=judge_calls)
+
+    assert calls2 == ["near c", "near c"]  # only the two failed answers repeat
+    assert judge_calls == ["near c", "near c"]  # earlier judgements are reused
+    assert second["status"] == "complete"
+    assert second["resume"]["resumed"] is True
+    assert second["resume"]["answers_reused"] == 3 and second["resume"]["judgements_reused"] == 3
+    assert second["judge"]["metrics"]["judged"] == 5
+
+
+def test_changed_configuration_starts_a_new_run_and_preserves_old_progress(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run(tmp_path, {}, progress=True)
+    monkeypatch.setenv("JUDGE_INPUT_PRICE_PER_M", "9")
+
+    results, calls, _ = _run(tmp_path, {}, progress=True)
+
+    assert len(calls) == 5 and results["resume"]["resumed"] is False
+    saved = json.loads((tmp_path / "progress.json").read_text(encoding="utf-8"))
+    assert len(saved["runs"]) == 2
+
+    monkeypatch.delenv("JUDGE_INPUT_PRICE_PER_M")
+    _, calls_back, _ = _run(tmp_path, {}, progress=True)
+    assert calls_back == []  # the first run's progress was kept and matches again
+
+
+def test_fresh_discards_saved_progress(tmp_path: Path, index: None) -> None:
+    _run(tmp_path, {}, progress=True)
+
+    _, calls, _ = _run(tmp_path, {}, progress=True, fresh=True)
+
+    assert len(calls) == 5
+    saved = json.loads((tmp_path / "progress.json").read_text(encoding="utf-8"))
+    assert len(saved["runs"]) == 1
+
+
+def test_daily_budget_counts_tokens_spent_by_earlier_runs(tmp_path: Path, index: None) -> None:
+    first, calls1, _ = _run(tmp_path, {}, budget=2000, progress=True)
+    assert len(calls1) == 2 and first["answers"]["stop_reason"]
+
+    second, calls2, _ = _run(tmp_path, {}, budget=2000, progress=True)
+
+    assert calls2 == []  # 2000 tokens were already spent today
+    assert [q["id"] for q in second["answers"]["not_run"]] == ["f3", "x1", "u1"]
+
+
+def test_run_announces_maximum_calls_and_warns_when_over_budget(
+    tmp_path: Path, index: None
+) -> None:
+    lines: list[str] = []
+
+    _run(tmp_path, {}, budget=100, announce=lines.append)
+
+    text = "\n".join(lines)
+    assert "up to 10 provider calls" in text
+    assert "WARNING" in text and "daily" in text
 
 
 # --- results loader ---

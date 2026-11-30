@@ -63,6 +63,10 @@ class Pacer:
     def tokens_used(self) -> int:
         return self._used
 
+    def add_used(self, tokens: int) -> None:
+        """Count tokens spent earlier today (by previous runs) against the daily budget."""
+        self._used += tokens
+
     def budget_reached(self, estimate: int) -> bool:
         return self._used + estimate > self.daily_token_budget
 

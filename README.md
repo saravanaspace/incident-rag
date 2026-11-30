@@ -41,10 +41,18 @@ make hooks                       # once per clone: run `make test` before every 
 | `OPENAI_MAX_RETRIES` | Retries for 429 and transient server errors (honours `Retry-After`) | `4` |
 | `EVAL_REQUESTS_PER_MINUTE` | Eval pacing: requests in any one-minute window | `20` |
 | `EVAL_TOKENS_PER_MINUTE` | Eval pacing: tokens in any one-minute window (reported usage, else characters ÷ 4) | `6000` |
-| `EVAL_DAILY_TOKEN_BUDGET` | Eval stops cleanly and is marked incomplete at this many tokens per run; rerun later | `150000` |
+| `EVAL_DAILY_TOKEN_BUDGET` | Eval stops cleanly and is marked incomplete at this many tokens per model per UTC day, counting earlier runs; rerun later | `150000` |
+| `JUDGE_MODEL` | Judge model for the approximate correctness/faithfulness pass | `openai/gpt-oss-20b` |
+| `JUDGE_INPUT_PRICE_PER_M` / `JUDGE_OUTPUT_PRICE_PER_M` | Judge prices, USD per million tokens (reported separately from answer cost) | `0.075` / `0.30` (default judge only) |
 | `OPENAI_INPUT_PRICE_PER_M` | USD per million input tokens, used for the cost estimate | `0.15` (default model only) |
 | `OPENAI_OUTPUT_PRICE_PER_M` | USD per million output tokens, used for the cost estimate | `0.60` (default model only) |
 | `EMBEDDING_MODEL` | Local [fastembed](https://github.com/qdrant/fastembed) embedding model | `BAAI/bge-small-en-v1.5` |
+
+`make eval` saves progress to `data/eval-progress.json` after each completed
+stage and resumes it on rerun when the run configuration (eval set, corpus and
+index, models, prompts, prices, schema) is unchanged; otherwise it starts a new
+run and keeps the old progress. `make eval ARGS=--fresh` discards saved progress.
+It prints the maximum provider calls and estimated tokens and time up front.
 
 `make` loads `.env` automatically. Embeddings run locally (the model is
 downloaded once on first use), so `ingest` needs no API key.

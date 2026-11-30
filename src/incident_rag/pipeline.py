@@ -254,11 +254,17 @@ def _format_evidence(chunks: list[RetrievedChunk]) -> str:
     )
 
 
-def _price_per_m(name: str, default: float, model: str) -> float | None:
+def generation_model() -> str:
+    return os.getenv("OPENAI_GENERATION_MODEL", DEFAULT_GENERATION_MODEL)
+
+
+def _price_per_m(
+    name: str, default: float, model: str, default_model: str = DEFAULT_GENERATION_MODEL
+) -> float | None:
     raw = os.getenv(name)
     if raw is None or not raw.strip():
         # Defaults are only valid for the default model.
-        return default if model == DEFAULT_GENERATION_MODEL else None
+        return default if model == default_model else None
     try:
         price = float(raw)
     except ValueError:
@@ -322,7 +328,7 @@ def answer_question(question: str) -> AnswerResult:
             cost_usd=0.0,
         )
 
-    model = os.getenv("OPENAI_GENERATION_MODEL", DEFAULT_GENERATION_MODEL)
+    model = generation_model()
 
     response = _generation_client(
         OpenAI,
