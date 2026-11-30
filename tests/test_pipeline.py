@@ -126,6 +126,16 @@ def test_answer_question_uses_configured_models(monkeypatch: MonkeyPatch) -> Non
     assert client.chat.completions.create.call_args.kwargs["model"] == "generation-test"
 
 
+def test_clients_are_reused_across_questions(monkeypatch: MonkeyPatch) -> None:
+    _install_providers(monkeypatch, _client(), _collection())
+
+    pipeline.answer_question("How did the service recover?")
+    pipeline.answer_question("What failed first?")
+
+    assert pipeline.OpenAI.call_count == 1  # type: ignore[attr-defined]
+    assert pipeline.PersistentClient.call_count == 1  # type: ignore[attr-defined]
+
+
 @pytest.mark.parametrize(
     ("base_url", "expected_url"),
     [

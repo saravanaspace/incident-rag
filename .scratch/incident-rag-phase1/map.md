@@ -24,27 +24,16 @@
   - Context: [UI](../../src/incident_rag/ui.py),
     [tests](../../tests/test_cli_ui.py).
 
+- [07: Document and verify the Phase 1 workflow](./issues/07-document-and-verify-phase1-workflow.md)
+  - Context: [README](../../README.md),
+    [UI walkthrough screenshot](../../docs/evidence/ui-walkthrough.png).
+
+- [08: Resolve the deferred Phase 1 gaps](./issues/08-resolve-deferred-phase1-gaps.md)
+  - Context: [pipeline](../../src/incident_rag/pipeline.py),
+    [discovery](../../src/incident_rag/discover.py),
+    [gate](../../src/incident_rag/corpus.py), [glossary](../../GLOSSARY.md),
+    [ADR 0001](../../docs/adr/0001-drop-license-eligibility-for-local-prototype.md).
+
 ## Deferred
 
-Known gaps left out of Phase 1 on purpose; address them later.
-
-- **Clients are not reused across UI calls.** `answer_question` builds a new
-  OpenAI client and Chroma client on every question. Fine for the CLI; cache them
-  for Streamlit if latency matters (Phase 2 adds latency measurements).
-- **Discovery aborts on a mid-read network error.** In
-  [`discover.py`](../../src/incident_rag/discover.py) the per-URL `except` does
-  not catch a connection reset while reading a response (`OSError`), so one bad
-  URL aborts the whole run and loses its proposals. Catch `OSError` per URL.
-- **The 30-document maximum is not enforced.** The gate only enforces the
-  20-document minimum; 30 is a target.
-- **No `GLOSSARY.md` or `docs/adr/`.** [`docs/agents/domain.md`](../../docs/agents/domain.md)
-  says to create them when decisions are resolved. Candidate ADR: dropping the
-  license restriction for the local prototype. Candidate terms: "licensed",
-  "unverified reuse terms", "citation", "abstention".
-- **Manual API-backed checks and UI screenshot** are tracked in issue 07.
-
-## Open
-
-- [07: Document and verify the Phase 1 workflow](./issues/07-document-and-verify-phase1-workflow.md)
-  - Documentation is done; the manual API-backed checks and UI screenshot need
-    `OPENAI_API_KEY`.
+None.

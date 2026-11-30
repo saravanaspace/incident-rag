@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Sequence
-from functools import lru_cache
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, cast
 
 from chromadb import Collection, PersistentClient
+from chromadb.api import ClientAPI
 from chromadb.errors import NotFoundError
 from fastembed import TextEmbedding
 from openai import OpenAI
@@ -97,9 +98,22 @@ def embed(texts: Sequence[str]) -> list[list[float]]:
     ]
 
 
+@lru_cache(maxsize=4)
+def _chroma_client(factory: Callable[..., ClientAPI], path: str) -> ClientAPI:
+    return factory(path=path)
+
+
+@lru_cache(maxsize=4)
+def _generation_client(
+    factory: Callable[..., OpenAI], base_url: str, api_key: str | None
+) -> OpenAI:
+    """Reuse one client (and its HTTP connection pool) across questions."""
+    return factory(base_url=base_url, api_key=api_key)
+
+
 def open_collection(*, create: bool = False) -> Collection:
     """Open the persistent index, requiring it to match the embedding model."""
-    client = PersistentClient(path=str(VECTOR_STORE_DIR))
+    client = _chroma_client(PersistentClient, str(VECTOR_STORE_DIR))
     model = embedding_model()
     if create:
         collection = client.get_or_create_collection(
@@ -219,8 +233,10 @@ def answer_question(question: str) -> AnswerResult:
             abstained=True,
         )
 
-    response = OpenAI(
-        base_url=os.getenv("OPENAI_BASE_URL", DEFAULT_GENERATION_BASE_URL)
+    response = _generation_client(
+        OpenAI,
+        os.getenv("OPENAI_BASE_URL", DEFAULT_GENERATION_BASE_URL),
+        os.getenv("OPENAI_API_KEY"),
     ).chat.completions.create(
         model=os.getenv("OPENAI_GENERATION_MODEL", DEFAULT_GENERATION_MODEL),
         messages=[
