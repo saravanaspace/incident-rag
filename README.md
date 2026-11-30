@@ -25,8 +25,8 @@ make hooks                       # once per clone: run `make test` before every 
 | Command | What it does |
 | --- | --- |
 | `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without re-embedding, changed sources are replaced, and sources removed from the manifest are deleted. |
-| `make ask QUESTION="..."` | Answers one question and prints the answer and numbered sources. An abstention prints `Abstained: ...`. Errors (no index, no credentials) print `error: ...` and exit 1. |
-| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. Each answer has a "Retrieved chunks" panel with scores. The generation and vector-store clients are reused across questions. |
+| `make ask QUESTION="..."` | Answers one question and prints the answer and numbered sources, then latency (retrieval and generation separately) and an estimated cost. An abstention prints `Abstained: ...` with the same latency and cost line. Errors (no index, no credentials) print `error: ...` and exit 1. |
+| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores. The generation and vector-store clients are reused across questions. |
 | `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless 20–30 entries are valid. |
 | `make discover-corpus` | Proposes new candidates from Dan Luu's list (needs network). |
 | `make eval` | Planned for Phase 2; not implemented yet. |
@@ -38,6 +38,8 @@ make hooks                       # once per clone: run `make test` before every 
 | `OPENAI_API_KEY` | Generation provider key; with the default base URL this is a [Groq](https://console.groq.com/keys) key (required for `ask`, `ui`) | none |
 | `OPENAI_BASE_URL` | OpenAI-compatible generation endpoint | `https://api.groq.com/openai/v1` |
 | `OPENAI_GENERATION_MODEL` | Answer-generation model | `openai/gpt-oss-120b` |
+| `OPENAI_INPUT_PRICE_PER_M` | USD per million input tokens, used for the cost estimate | `0.15` (default model only) |
+| `OPENAI_OUTPUT_PRICE_PER_M` | USD per million output tokens, used for the cost estimate | `0.60` (default model only) |
 | `EMBEDDING_MODEL` | Local [fastembed](https://github.com/qdrant/fastembed) embedding model | `BAAI/bge-small-en-v1.5` |
 
 `make` loads `.env` automatically. Embeddings run locally (the model is
@@ -131,3 +133,9 @@ spec is the source of truth.
 Implementation is planned in phases: first the MVP (this phase), then retrieval
 evaluation with one measured improvement (`make eval`), followed by optional
 stretch goals. Evaluation results will be added when those features exist.
+
+Cost is an estimate from the provider-reported token usage and the prices above,
+not billing. The defaults are Groq's list price for `openai/gpt-oss-120b`
+(verified 2026-11-30 at console.groq.com/docs/model/openai/gpt-oss-120b). With
+any other model the defaults do not apply: set both prices or the cost shows
+"unavailable". An abstention that skipped generation costs $0.

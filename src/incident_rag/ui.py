@@ -3,7 +3,7 @@
 import streamlit as st
 from openai import OpenAIError
 
-from incident_rag.pipeline import AnswerResult, answer_question
+from incident_rag.pipeline import AnswerResult, answer_question, format_metrics
 
 
 def render_result(result: AnswerResult) -> None:
@@ -15,6 +15,7 @@ def render_result(result: AnswerResult) -> None:
         st.markdown(
             f"[{citation.number}] [{citation.title}]({citation.source_url}) — {citation.company}"
         )
+    st.caption(format_metrics(result))
     with st.expander("Retrieved chunks"):
         for chunk in result.retrieved_chunks:
             citation = chunk.citation

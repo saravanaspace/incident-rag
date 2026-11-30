@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -27,7 +28,13 @@ DEFAULT_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 DEFAULT_GENERATION_MODEL = "openai/gpt-oss-120b"
 DEFAULT_GENERATION_BASE_URL = "https://api.groq.com/openai/v1"
 ABSTENTION_TOKEN = "INSUFFICIENT_EVIDENCE"
-ABSTENTION_MESSAGE = "I couldn't find supporting evidence in the retrieved documents."
+ABSTENTION_MESSAGE = (
+    "I couldn't find this in the corpus. The retrieved postmortems do not support "
+    "an answer; that does not mean the incident does not exist."
+)
+# USD per million tokens for DEFAULT_GENERATION_MODEL; Groq price list, checked 2026-11-30.
+DEFAULT_INPUT_PRICE_PER_M = 0.15
+DEFAULT_OUTPUT_PRICE_PER_M = 0.60
 
 SYSTEM_PROMPT = f"""\
 Answer the user's question using only the retrieved evidence in the user message.
@@ -66,6 +73,19 @@ class AnswerResult:
     citations: list[Citation]
     retrieved_chunks: list[RetrievedChunk]
     abstained: bool
+    latency_seconds: float = 0.0
+    retrieval_seconds: float = 0.0
+    generation_seconds: float = 0.0
+    cost_usd: float | None = None  # None means unavailable, never zero.
+
+
+def format_metrics(result: AnswerResult) -> str:
+    cost = "unavailable" if result.cost_usd is None else f"${result.cost_usd:.6f}"
+    return (
+        f"Latency: {result.latency_seconds:.2f} s "
+        f"(retrieval {result.retrieval_seconds:.2f} s, "
+        f"generation {result.generation_seconds:.2f} s) · Estimated cost: {cost}"
+    )
 
 
 def chunk_text(text: str) -> list[str]:
@@ -215,30 +235,66 @@ def _format_evidence(chunks: list[RetrievedChunk]) -> str:
     )
 
 
+def _price_per_m(name: str, default: float, model: str) -> float | None:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        # Defaults are only valid for the default model.
+        return default if model == DEFAULT_GENERATION_MODEL else None
+    try:
+        price = float(raw)
+    except ValueError:
+        return None
+    return price if price >= 0 else None
+
+
+def _estimated_cost(usage: Any, model: str) -> float | None:
+    prompt = getattr(usage, "prompt_tokens", None)
+    completion = getattr(usage, "completion_tokens", None)
+    input_price = _price_per_m("OPENAI_INPUT_PRICE_PER_M", DEFAULT_INPUT_PRICE_PER_M, model)
+    output_price = _price_per_m("OPENAI_OUTPUT_PRICE_PER_M", DEFAULT_OUTPUT_PRICE_PER_M, model)
+    if (
+        not isinstance(prompt, int)
+        or not isinstance(completion, int)
+        or input_price is None
+        or output_price is None
+    ):
+        return None
+    return (prompt * input_price + completion * output_price) / 1_000_000
+
+
 def answer_question(question: str) -> AnswerResult:
     """Answer one question independently using the persistent local index."""
     if not question.strip():
         raise ValueError("question must not be empty")
 
+    started = time.perf_counter()
     collection = open_collection()
     if collection.count() == 0:
         raise IndexNotReadyError("The local index is empty; run `make ingest` first.")
 
     chunks = _retrieved_chunks(collection, embed([question])[0])
+    retrieved_at = time.perf_counter()
+    retrieval_seconds = retrieved_at - started
     if not chunks:
         return AnswerResult(
             answer=ABSTENTION_MESSAGE,
             citations=[],
             retrieved_chunks=[],
             abstained=True,
+            latency_seconds=retrieval_seconds,
+            retrieval_seconds=retrieval_seconds,
+            generation_seconds=0.0,
+            cost_usd=0.0,
         )
+
+    model = os.getenv("OPENAI_GENERATION_MODEL", DEFAULT_GENERATION_MODEL)
 
     response = _generation_client(
         OpenAI,
         os.getenv("OPENAI_BASE_URL", DEFAULT_GENERATION_BASE_URL),
         os.getenv("OPENAI_API_KEY"),
     ).chat.completions.create(
-        model=os.getenv("OPENAI_GENERATION_MODEL", DEFAULT_GENERATION_MODEL),
+        model=model,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {
@@ -250,6 +306,8 @@ def answer_question(question: str) -> AnswerResult:
             },
         ],
     )
+    finished = time.perf_counter()
+    cost_usd = _estimated_cost(getattr(response, "usage", None), model)
     if not response.choices:
         raise RuntimeError("Generation provider returned no choices")
     content = response.choices[0].message.content
@@ -263,10 +321,18 @@ def answer_question(question: str) -> AnswerResult:
             citations=[],
             retrieved_chunks=chunks,
             abstained=True,
+            latency_seconds=finished - started,
+            retrieval_seconds=retrieval_seconds,
+            generation_seconds=finished - retrieved_at,
+            cost_usd=cost_usd,
         )
     return AnswerResult(
         answer=answer,
         citations=cited,
         retrieved_chunks=chunks,
         abstained=False,
+        latency_seconds=finished - started,
+        retrieval_seconds=retrieval_seconds,
+        generation_seconds=finished - retrieved_at,
+        cost_usd=cost_usd,
     )

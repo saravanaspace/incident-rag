@@ -24,4 +24,6 @@ branch (Bundle A), pass the baseline gate (07), then build 08–10 (Bundle B).
 
 ## Resolved
 
-None.
+- [01: Show latency, estimated cost and a cautious abstention](./issues/01-show-latency-cost-and-cautious-abstention.md)
+  - Context: [pipeline implementation](../../src/incident_rag/pipeline.py),
+    [CLI](../../src/incident_rag/cli.py), [UI](../../src/incident_rag/ui.py).
