@@ -35,7 +35,8 @@ The first phase will provide:
 
 - A CLI and a minimal Streamlit UI backed by one shared retrieval-and-answer
   pipeline.
-- A local, persistent Chroma index over eligible Markdown postmortems.
+- A local, persistent Chroma index over approved postmortems in native or
+  converted Markdown.
 - Grounded answers with source citations and an abstention when retrieved
   evidence is insufficient.
 - Offline automated tests with provider calls mocked.
@@ -54,18 +55,53 @@ number; an answer citing no retrieved source is treated as an abstention. These 
 
 ## Data flow and corpus requirements
 
-The planned flow is: licensed Markdown sources are cached locally, split into
-chunks, and embedded into a local Chroma index. For a question, the pipeline
+The planned flow is: approved sources are cached locally as native Markdown or
+converted Markdown for reviewed HTML exceptions, split into chunks, and
+embedded into a local Chroma index. For a question, the pipeline
 retrieves relevant chunks and sends the question plus those excerpts to the
 generation provider. Corpus text is sent to the embedding provider. Answers
 must be grounded in retrieved text and cite their sources.
 
-Only postmortems whose text is explicitly covered by a license or reuse policy
-will be included. Dan Luu's postmortem list is a discovery index, not a licensed
-corpus. The target is 20–30 eligible English postmortems; if fewer than 20 can
-be verified, ingestion will stop and report the count rather than relaxing the
-eligibility rules. Cached source text and the local vector index will not be
-committed.
+The default eligibility rule requires upstream Markdown whose text is explicitly
+covered by a license or reuse policy. The user approved a limited exception for
+reviewed postmortems linked from Dan Luu's list: reuse terms may be unverified,
+and HTML may be converted to Markdown. The list is discovery provenance, not a
+license, and user approval does not establish reuse rights. The target is 20–30
+approved English postmortems; below 20, ingestion stops and reports licensed and
+exception-approved counts separately. Cached source text and the local vector
+index will not be committed.
+
+Candidates are recorded in [`corpus/manifest.json`](corpus/manifest.json) with
+title, company, canonical source URL, license, license URL, upstream `format`
+(`markdown` or `html`),
+`language` (`en`), `reuse_policy_covers_text`, `retrieved_at` (ISO 8601), and the
+`content_sha256` of the native or converted Markdown. Reviewed exceptions record
+`user_approved_exception: true` and `discovery_url`; unknown license fields are
+null. An archive snapshot is recorded separately as `fetch_url`, not as the
+canonical source URL. Run `make verify-corpus` to list licensed, exception-approved,
+and rejected candidates; it exits non-zero while fewer than 20 are approved.
+Ingestion must call `incident_rag.corpus.require_ingestion_enabled`, which
+raises with those counts when the gate is closed. The manifest contains 26
+reviewed sources from 16 publishers: 6 Apache-2.0 Markdown postmortems from
+[Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem) and 20
+Dan Luu HTML-source exceptions. The licensed subset leaves room for diverse
+examples within the target corpus size; exceptions are not reported as
+license-verified.
+
+`make discover-corpus` fetches candidates from Dan Luu's list, visiting incident
+categories round-robin with at most two proposals per company. It processes text
+in memory and writes metadata to `data/corpus-candidates.json`; it does not cache
+source text, approve exceptions, or rewrite the reviewed manifest. Review the
+sources, titles, formats, and provenance before explicitly approving entries in
+the reviewed manifest. Existing proposal files are not overwritten; choose a new
+output path for another run:
+
+```sh
+uv run python -m incident_rag.discover --limit 24 --output data/corpus-candidates-next.json
+```
+
+Discovery needs network access. Manifest verification and automated tests do not.
+Caching and indexing approved source text remain part of the ingestion task.
 
 ## Project direction
 

@@ -6,9 +6,9 @@
 
 **Status:** ready-for-agent
 
-- [ ] `make ingest` refuses to ingest sources that have not passed the corpus eligibility gate.
-- [ ] Eligible source text is cached locally and is not committed to version control.
-- [ ] Indexed chunks retain title, company, source URL, license, and license URL metadata.
+- [ ] `make ingest` refuses to ingest sources that have not passed the corpus approval gate.
+- [ ] Approved source text is cached locally and is not committed to version control; approved HTML sources are converted to Markdown.
+- [ ] Indexed chunks retain title, company, canonical source URL, upstream format, license and license URL (null when unknown), approved-exception provenance, and any separate fetch URL.
 - [ ] The Chroma index persists after the process exits and is available to the answer pipeline.
 - [ ] Re-running ingestion for unchanged sources does not create duplicate indexed documents.
-- [ ] A run with fewer than 20 eligible documents reports the count and does not ingest.
+- [ ] A run with fewer than 20 approved documents reports verified and exception-approved counts separately and does not ingest.

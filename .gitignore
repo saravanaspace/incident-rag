@@ -1,6 +1,7 @@
 # Local source cache and persistent vector index
 /data/cache/
 /data/chroma/
+/data/corpus-candidates*.json
 
 # Environment-based credentials
 .env
