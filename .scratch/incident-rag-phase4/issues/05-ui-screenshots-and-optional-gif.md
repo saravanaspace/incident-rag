@@ -7,7 +7,7 @@
 **Status:** ready-for-agent
 
 - [ ] Screenshots exist for the Ask tab (answer, numbered sources, latency and estimated cost, Retrieved chunks panel, retrieval mode selector), an abstention in the cautious wording, and the Eval results tab with real results, all matching the current UI.
-- [ ] Each image is embedded with a one-line caption (what it shows, date) and meaningful alt text, and stays within the size budget from 01.
+- [ ] Each image is embedded with a one-line caption (what it shows, date) and meaningful alt text, and is at most 150 KB (the budget from 01). `docs/evidence/ui-walkthrough.png` is Phase 1 evidence linked from the Phase 1 map and ticket 07: leave the file in place and do not embed it in the Screenshots section.
 - [ ] No key, `.env` content, cached source text or index content is visible in any image or recording.
 - [ ] A GIF or WebM is included only if it is small and adds value; no README section depends on it. If skipped, the Screenshots section says nothing about it.
 - [ ] The UI server started for capture is stopped; `git status` shows only the intended media.

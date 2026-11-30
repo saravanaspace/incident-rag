@@ -7,7 +7,7 @@
 **Status:** ready-for-agent
 
 - [ ] The README setup section is followed cold from a clean clone (or a clean worktree) as far as it can be without a key, and from `make ask` onward with a key; gaps are fixed.
-- [ ] Any domain term the README introduces is in the glossary; no renames.
+- [ ] Any domain term the README introduces is in the glossary; no renames. *Judge* and *False abstention* are not yet defined: add them if the README uses them as domain terms.
 - [ ] `make test` (pytest and strict mypy) passes offline with no credentials; `git diff --check` is clean; the branch diff touches only docs, evidence, tickets and tests.
 - [ ] The acceptance report is saved under `docs/evidence/` with each of AC-1 to AC-12 reported passed or not passed with its evidence, and the spec status header points to it.
 - [ ] The Phase 4 map lists every ticket; resolved tickets have an Answer, ticked boxes and context pointers.

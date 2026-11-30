@@ -11,7 +11,7 @@ Spec: [spec.md](./spec.md). Docs-only phase on branch `phase4/docs`. Build 01 to
 
 ## Gate (human in the loop)
 
-- [05: Capture UI screenshots (and an optional GIF) and embed them](./issues/05-ui-screenshots-and-optional-gif.md) (needs a Groq key; blocked by 02)
+- [05: Capture UI screenshots (and an optional GIF) and embed them](./issues/05-ui-screenshots-and-optional-gif.md) (needs a Groq key; capture can start at once, embedding waits for 02)
 
 ## Final
 
