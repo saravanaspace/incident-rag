@@ -17,3 +17,11 @@
 This follow-up remains open; AC-5, AC-9 and AC-11 remain partial. Offline
 regression tests now verify judgement reuse across budget stops and judge
 failures, but are not a substitute for the complete real comparison.
+
+2026-11-30 partial run with a new Groq key: vector is complete (35 answers, 22
+judgements). Hybrid has 24 of 35 answers and 22 judgements; x08–x10 and u01–u08
+remain. The daily token limit (200,000 for `openai/gpt-oss-120b`) stopped it.
+Progress is saved in the git-ignored `data/eval-progress.json`; resume on this
+machine with `make eval` (not `--fresh`), after the UTC day rolls over or with
+`EVAL_DAILY_TOKEN_BUDGET=200000`. The ticket stays open and no acceptance
+criterion is met yet.
