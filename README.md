@@ -212,7 +212,60 @@ _Screenshots are added in ticket 05._
 
 ## Evaluation results
 
-_Written in tickets 03/04._
+Every figure below is copied from a committed record, never from the git-ignored latest-results file, and a test (`tests/test_readme.py`) fails if a marked figure drifts from its record. Both records ran on the same [eval set](eval/eval_set.json): 35 <!-- fig:baseline eval_set.size --> questions, of which 15 <!-- fig:baseline metrics.category_counts.factual --> are factual, 10 <!-- fig:baseline metrics.category_counts.cross-document --> cross-document and 10 <!-- fig:baseline metrics.unanswerable --> unanswerable (so 25 <!-- fig:baseline metrics.answerable --> are answerable), SHA-256 prefix `e0525d2e`. The index holds 503 <!-- fig:baseline index.chunks --> chunks with the settings in the record (top-k 5).
+
+**This is a small sample.** One question is worth 4 points of hit rate (1 in 25) and 10 points of cross-document hit rate (1 in 10). Read differences of one or two questions as suggestive, not established.
+
+### Vector baseline
+
+Source: [`eval/baselines/vector-baseline.json`](eval/baselines/vector-baseline.json), a complete answer-level run of `vector` retrieval (generation `openai/gpt-oss-120b`). Two decimals; cost in USD to four decimals; latency in seconds to two. Rounding is half-up on the record's decimal value, not Python's `round`.
+
+Retrieval ([Hit rate and MRR](GLOSSARY.md), answerable questions only):
+
+| Measure | Overall | Factual | Cross-document |
+| --- | --- | --- | --- |
+| Hit rate | 0.96 <!-- fig:baseline metrics.overall.hit_rate --> | 1.00 <!-- fig:baseline metrics.factual.hit_rate --> | 0.90 <!-- fig:baseline metrics.cross-document.hit_rate --> |
+| MRR | 0.93 <!-- fig:baseline metrics.overall.mrr --> | 1.00 <!-- fig:baseline metrics.factual.mrr --> | 0.83 <!-- fig:baseline metrics.cross-document.mrr --> |
+| Source coverage (share of expected sources retrieved) | not recorded | not recorded | 0.72 <!-- fig:baseline metrics.cross-document.source_coverage --> |
+
+Answers (every question passed through the answer function once):
+
+| Measure | Value |
+| --- | --- |
+| Abstention rate on unanswerable questions (higher is better) | 0.90 <!-- fig:baseline answers.metrics.unanswerable.abstention_rate -->: 9 <!-- fig:baseline answers.metrics.unanswerable.abstained --> of 10 <!-- fig:baseline answers.metrics.unanswerable.count --> |
+| False-abstention rate on answerable questions (lower is better) | 0.12 <!-- fig:baseline answers.metrics.answerable.false_abstention_rate -->: 3 <!-- fig:baseline answers.metrics.answerable.abstained --> of 25 <!-- fig:baseline answers.metrics.answerable.count --> |
+| Mean latency per answer | 1.21 <!-- fig:baseline answers.metrics.latency_seconds.mean -->s (maximum 2.23 <!-- fig:baseline answers.metrics.latency_seconds.max -->s) |
+| Estimated generation cost, all 35 questions | $0.0139 <!-- fig:baseline answers.metrics.cost_usd.total --> |
+| Failed calls | 0 <!-- fig:baseline answers.metrics.failed --> |
+
+Abstention is the explicit "insufficient evidence" outcome; a false abstention is an abstention on a question the corpus can answer.
+
+Judge scores (**approximate**: `openai/gpt-oss-20b` grades each non-abstained answer from 0 to 2, so treat them as a rough signal, not a measurement) are reported separately from the answer figures above:
+
+| Judge measure | Value |
+| --- | --- |
+| Answers judged | 23 <!-- fig:baseline judge.metrics.judged --> |
+| Mean correctness (0 to 2) | 1.57 <!-- fig:baseline judge.metrics.correctness_mean --> |
+| Mean faithfulness (0 to 2) | 1.70 <!-- fig:baseline judge.metrics.faithfulness_mean --> |
+| Estimated judge cost, billed on top of generation | $0.0052 <!-- fig:baseline judge.metrics.cost_usd.total --> |
+
+### Vector versus hybrid
+
+Source: [`eval/baselines/comparison-retrieval-only.json`](eval/baselines/comparison-retrieval-only.json), a complete **retrieval-only** run of both [retrieval modes](#retrieval-modes) (`ARGS=--retrieval-only`) on the same eval set and index. Three decimals, rounded half-up on the record's decimal value, so `0.9333…` is shown as `0.933`.
+
+| Measure | `vector` | `hybrid` |
+| --- | --- | --- |
+| Hit rate | 0.960 <!-- fig:comparison modes.vector.metrics.overall.hit_rate --> | 1.000 <!-- fig:comparison modes.hybrid.metrics.overall.hit_rate --> |
+| MRR | 0.933 <!-- fig:comparison modes.vector.metrics.overall.mrr --> | 0.933 <!-- fig:comparison modes.hybrid.metrics.overall.mrr --> |
+| Cross-document hit rate | 0.900 <!-- fig:comparison modes.vector.metrics.cross-document.hit_rate --> | 1.000 <!-- fig:comparison modes.hybrid.metrics.cross-document.hit_rate --> |
+| Cross-document source coverage | 0.717 <!-- fig:comparison modes.vector.metrics.cross-document.source_coverage --> | 0.833 <!-- fig:comparison modes.hybrid.metrics.cross-document.source_coverage --> |
+
+### What was and was not measured
+
+- **Retrieval only.** The comparison covers retrieval metrics; no answers were generated or judged for `hybrid`. Hybrid search's effect on answers, abstention, latency, cost and judge scores is **unmeasured**; only the vector baseline has answer-level and judge numbers.
+- **Hybrid MRR varies by about 0.02 between runs.** The committed record shows 0.933, an earlier run 0.953. Hit rate 1.000 held in every run, so [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md) made `hybrid` the default on hit rate, not MRR.
+- **One question carries the gain.** The single vector miss (x10) accounts for the whole hit-rate difference.
+- **The gap is still open.** A complete two-mode answer-level and judge run is [Phase 2 ticket 11](.scratch/incident-rag-phase2/issues/11-complete-two-mode-api-eval.md), which stays open because it needs a real API-backed run on free-tier budget that has not been done. Until then the default rests on the retrieval-only evidence in [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md) and the [Phase 2 acceptance report](docs/evidence/phase2-acceptance.md) records the related criteria as partial. If hybrid answers turn out worse, that ADR is to be revisited.
 
 ## What failed
 
