@@ -15,12 +15,12 @@ from pathlib import Path
 from typing import Any
 
 from chromadb import Collection
-from openai import OpenAI, OpenAIError
 
 from incident_rag import paths
 from incident_rag.corpus import CandidateDocument, SourceFormat, content_hash, require_ingestion_enabled
 from incident_rag.discover import fetch, html_to_markdown
-from incident_rag.pipeline import chunk_text, embedding_model, open_collection
+from incident_rag import pipeline
+from incident_rag.pipeline import chunk_text, open_collection
 
 EMBEDDING_BATCH_SIZE = 100
 
@@ -84,18 +84,12 @@ def chunk_metadata(document: CandidateDocument, text_hash: str, index: int) -> M
     return metadata
 
 
-def _embed(client: OpenAI, texts: Sequence[str]) -> list[list[float]]:
+def _embed_in_batches(texts: Sequence[str]) -> list[list[float]]:
     embeddings: list[list[float]] = []
     for start in range(0, len(texts), EMBEDDING_BATCH_SIZE):
-        response = client.embeddings.create(
-            model=embedding_model(),
-            input=list(texts[start : start + EMBEDDING_BATCH_SIZE]),
-        )
-        embeddings.extend(
-            list(item.embedding) for item in sorted(response.data, key=lambda d: d.index)
-        )
+        embeddings.extend(pipeline.embed(texts[start : start + EMBEDDING_BATCH_SIZE]))
     if len(embeddings) != len(texts):
-        raise RuntimeError("Embedding provider returned the wrong number of embeddings")
+        raise RuntimeError("Embedder returned the wrong number of embeddings")
     return embeddings
 
 
@@ -103,7 +97,6 @@ def ingest(
     documents: Sequence[CandidateDocument],
     *,
     collection: Collection,
-    client: OpenAI,
     load: Callable[[CandidateDocument], str] = load_text,
 ) -> IngestSummary:
     added = unchanged = chunks_added = 0
@@ -122,7 +115,7 @@ def ingest(
             unchanged += 1
             continue
         # Embed before deleting so a provider failure leaves the old chunks intact.
-        embeddings = _embed(client, chunks)
+        embeddings = _embed_in_batches(chunks)
         if existing:
             collection.delete(ids=existing)
         collection.add(
@@ -156,9 +149,8 @@ def ingest(
 def main() -> int:
     try:
         documents = require_ingestion_enabled()
-        client = OpenAI()
-        summary = ingest(documents, collection=open_collection(create=True), client=client)
-    except (RuntimeError, ValueError, OSError, OpenAIError) as error:
+        summary = ingest(documents, collection=open_collection(create=True))
+    except (RuntimeError, ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     for url in summary.drifted:

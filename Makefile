@@ -1,5 +1,9 @@
 QUESTION ?=
 
+# Load local settings (e.g. OPENAI_API_KEY) from .env when present.
+-include .env
+export
+
 .PHONY: discover-corpus verify-corpus ingest ask eval ui test hooks
 
 discover-corpus:

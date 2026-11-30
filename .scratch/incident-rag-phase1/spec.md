@@ -2,6 +2,7 @@
 
 **Status:** Approved — implemented; manual API-backed checks pending (see AC-3, AC-5, AC-6)
 **Scope:** Phase 1 only
+**Revision (2026-11-30, providers):** Per the user, embeddings moved from OpenAI `text-embedding-3-small` to local fastembed `BAAI/bge-small-en-v1.5`, and generation from `gpt-6-luna` to Groq `openai/gpt-oss-120b`, to stay on free tiers. 429 retry is deferred.
 **Revision (2026-11-30):** Per the user, the license/reuse-terms eligibility restriction is dropped. This is a local prototype; any reviewed manifest source counts toward the corpus. License fields remain informational metadata. Source text and the index stay local and uncommitted.
 
 ## Goal
@@ -24,7 +25,7 @@ Each question is answered independently. Displayed chat history does not become 
 - Repeatable ingestion of English postmortems from the reviewed manifest (Markdown sources, or HTML converted to Markdown).
 - Candidate discovery from Dan Luu's list; proposals require review before entering the reviewed manifest.
 - Persistent local Chroma vector index.
-- OpenAI embeddings and generation with environment-based configuration.
+- Local fastembed embeddings and OpenAI-compatible (Groq) generation with environment-based configuration.
 - Grounded answers, source citations, and an abstention when retrieved evidence is insufficient.
 - CLI first, followed by a minimal Streamlit UI.
 - Focused offline automated tests and documented manual API-backed smoke checks.
@@ -66,8 +67,8 @@ Record retrieval time and the SHA-256 of the Markdown text (converted text for H
 - The CLI and UI call the same pipeline function; neither contains retrieval or generation business logic.
 - `make ask QUESTION="..."` answers one question per invocation and prints the answer and source citations.
 - Retrieve a fixed top-k set of chunks using simple, documented chunk-size and overlap defaults.
-- Use `text-embedding-3-small` for embeddings and `gpt-6-luna` for answer generation by default. Allow model IDs to be set through environment variables. Read credentials from environment variables; never hardcode or commit secrets.
-- Send corpus text to the embedding API and the question plus retrieved excerpts to the generation API. Document this data flow.
+- Use local fastembed `BAAI/bge-small-en-v1.5` for embeddings and Groq `openai/gpt-oss-120b` (via the OpenAI-compatible client and `OPENAI_BASE_URL`) for answer generation by default. Allow model IDs to be set through environment variables (`EMBEDDING_MODEL`, `OPENAI_GENERATION_MODEL`). Read credentials from environment variables or a gitignored `.env`; never hardcode or commit secrets.
+- Embed corpus text and questions locally; send only the question plus retrieved excerpts to the generation API. Document this data flow.
 
 ### FR-3: Grounded answers and citations
 
