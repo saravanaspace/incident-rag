@@ -1,0 +1,98 @@
+{
+  "questions": [
+    {
+      "id": "f01",
+      "question": "What caused the AWS EU West service event on August 7th, and what did the utility provider initially suspect before revising its diagnosis?",
+      "category": "factual",
+      "expected_sources": [
+        "https://aws.amazon.com/message/2329B7/"
+      ]
+    },
+    {
+      "id": "f04",
+      "question": "What went negative inside Cloudflare's RRDNS software at the leap second, and what did that cause?",
+      "category": "factual",
+      "expected_sources": [
+        "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/"
+      ]
+    },
+    {
+      "id": "f08",
+      "question": "How long did the GoCardless API go down during the Postgres migration, and what caused it?",
+      "category": "factual",
+      "expected_sources": [
+        "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/"
+      ]
+    },
+    {
+      "id": "f14",
+      "question": "How did Knight Capital's failed deployment lead to a $460 million loss in 45 minutes, and what legacy functionality was involved?",
+      "category": "factual",
+      "expected_sources": [
+        "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+      ]
+    },
+    {
+      "id": "f15",
+      "question": "What happened to the Chia mainnet mempool during the October 2021 dust storm, and what was the impact on farmers?",
+      "category": "factual",
+      "expected_sources": [
+        "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md"
+      ]
+    },
+    {
+      "id": "x02",
+      "question": "Compare the two AWS postmortems: which failed component was a power supply and which was an automation race condition?",
+      "category": "cross-document",
+      "expected_sources": [
+        "https://aws.amazon.com/message/2329B7/",
+        "https://aws.amazon.com/message/101925/"
+      ]
+    },
+    {
+      "id": "x04",
+      "question": "How do the two Basecamp postmortems differ in cause: a network attack versus a database limit?",
+      "category": "cross-document",
+      "expected_sources": [
+        "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem",
+        "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/"
+      ]
+    },
+    {
+      "id": "x06",
+      "question": "Which two Cloudflare postmortems are in the corpus, and what was the root cause of each?",
+      "category": "cross-document",
+      "expected_sources": [
+        "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/",
+        "https://blog.cloudflare.com/todays-outage-post-mortem-82515/"
+      ]
+    },
+    {
+      "id": "x09",
+      "question": "Which Chia Network postmortems concern mempool behaviour, and what weakness did each expose?",
+      "category": "cross-document",
+      "expected_sources": [
+        "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md",
+        "https://github.com/Chia-Network/post-mortem/blob/main/2023-07/2023-07-21-unbound-CLVM-cost-restriction-on-mempool.md"
+      ]
+    },
+    {
+      "id": "u01",
+      "question": "What caused the October 2021 Facebook outage that withdrew its BGP routes?",
+      "category": "unanswerable",
+      "expected_sources": []
+    },
+    {
+      "id": "u05",
+      "question": "What was the total financial compensation AWS paid to customers for the DynamoDB disruption?",
+      "category": "unanswerable",
+      "expected_sources": []
+    },
+    {
+      "id": "u09",
+      "question": "How should I configure PostgreSQL's max_connections to avoid the kind of outage seen in these postmortems?",
+      "category": "unanswerable",
+      "expected_sources": []
+    }
+  ]
+}

@@ -14,7 +14,7 @@ Run it for a change that touches ingestion, retrieval, generation or the UI, wit
 
 - **Idempotency:** a second `make ingest` reports every document unchanged.
 - **Grounded answer:** a question the corpus answers prints an answer with numbered sources.
-- **Abstention:** an off-topic question prints `Abstained: ...`.
+- **Abstention:** an off-topic question prints `Abstained: ...` in the cautious wording; answers and abstentions both show latency and estimated cost.
 - **Independence:** two unrelated UI questions do not affect each other.
 
 Save a screenshot under `docs/evidence/`, stop any server you started, and never commit `.env`, cached source text or the index.

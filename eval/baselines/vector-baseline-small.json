@@ -1,0 +1,445 @@
+{
+  "kind": "answer-level",
+  "status": "complete",
+  "timestamp": "2026-11-30T10:02:28+00:00",
+  "eval_set": {
+    "sha256": "9ff095fd1285e760a1abfb5f18ec949ce5563dff08280e6017352d8f4651c78e",
+    "size": 12
+  },
+  "index": {
+    "collection": "postmortems",
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "chunks": 503
+  },
+  "mode": "vector",
+  "settings": {
+    "top_k": 5,
+    "chunk_size": 1000,
+    "chunk_overlap": 200
+  },
+  "metrics": {
+    "answerable": 9,
+    "category_counts": {
+      "factual": 5,
+      "cross-document": 4
+    },
+    "overall": {
+      "hit_rate": 1.0,
+      "mrr": 1.0
+    },
+    "factual": {
+      "hit_rate": 1.0,
+      "mrr": 1.0
+    },
+    "cross-document": {
+      "hit_rate": 1.0,
+      "mrr": 1.0,
+      "source_coverage": 0.875
+    },
+    "unanswerable": 3
+  },
+  "questions": [
+    {
+      "id": "f01",
+      "category": "factual",
+      "rank": 1,
+      "hit": true,
+      "coverage": 1.0,
+      "expected_sources": [
+        "https://aws.amazon.com/message/2329B7/"
+      ],
+      "retrieved_sources": [
+        "https://aws.amazon.com/message/2329B7/",
+        "https://aws.amazon.com/message/101925/"
+      ]
+    },
+    {
+      "id": "f04",
+      "category": "factual",
+      "rank": 1,
+      "hit": true,
+      "coverage": 1.0,
+      "expected_sources": [
+        "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/"
+      ],
+      "retrieved_sources": [
+        "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/",
+        "https://blog.cloudflare.com/todays-outage-post-mortem-82515/"
+      ]
+    },
+    {
+      "id": "f08",
+      "category": "factual",
+      "rank": 1,
+      "hit": true,
+      "coverage": 1.0,
+      "expected_sources": [
+        "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/"
+      ],
+      "retrieved_sources": [
+        "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/"
+      ]
+    },
+    {
+      "id": "f14",
+      "category": "factual",
+      "rank": 1,
+      "hit": true,
+      "coverage": 1.0,
+      "expected_sources": [
+        "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+      ],
+      "retrieved_sources": [
+        "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+      ]
+    },
+    {
+      "id": "f15",
+      "category": "factual",
+      "rank": 1,
+      "hit": true,
+      "coverage": 1.0,
+      "expected_sources": [
+        "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md"
+      ],
+      "retrieved_sources": [
+        "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md"
+      ]
+    },
+    {
+      "id": "x02",
+      "category": "cross-document",
+      "rank": 1,
+      "hit": true,
+      "coverage": 1.0,
+      "expected_sources": [
+        "https://aws.amazon.com/message/2329B7/",
+        "https://aws.amazon.com/message/101925/"
+      ],
+      "retrieved_sources": [
+        "https://aws.amazon.com/message/2329B7/",
+        "https://aws.amazon.com/message/101925/",
+        "https://blog.pythonanywhere.com/189/"
+      ]
+    },
+    {
+      "id": "x04",
+      "category": "cross-document",
+      "rank": 1,
+      "hit": true,
+      "coverage": 1.0,
+      "expected_sources": [
+        "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem",
+        "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/"
+      ],
+      "retrieved_sources": [
+        "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem",
+        "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage",
+        "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/",
+        "https://github.com/Chia-Network/post-mortem/blob/main/2026-05/2026-05-19-chia-blockchain-2.7.1-security-release-post-mortem.md"
+      ]
+    },
+    {
+      "id": "x06",
+      "category": "cross-document",
+      "rank": 1,
+      "hit": true,
+      "coverage": 1.0,
+      "expected_sources": [
+        "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/",
+        "https://blog.cloudflare.com/todays-outage-post-mortem-82515/"
+      ],
+      "retrieved_sources": [
+        "https://blog.cloudflare.com/todays-outage-post-mortem-82515/",
+        "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/"
+      ]
+    },
+    {
+      "id": "x09",
+      "category": "cross-document",
+      "rank": 1,
+      "hit": true,
+      "coverage": 0.5,
+      "expected_sources": [
+        "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md",
+        "https://github.com/Chia-Network/post-mortem/blob/main/2023-07/2023-07-21-unbound-CLVM-cost-restriction-on-mempool.md"
+      ],
+      "retrieved_sources": [
+        "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md",
+        "https://github.com/Chia-Network/post-mortem/blob/main/2025-09/2025-09-28-npm-supply-chain-attacks.md",
+        "https://github.com/Chia-Network/post-mortem/blob/main/2024-03/2024-03-07-unfinished_blocks-different-foliage.md"
+      ]
+    }
+  ],
+  "unanswerable": [
+    {
+      "id": "u01",
+      "retrieved_sources": [
+        "https://blog.cloudflare.com/todays-outage-post-mortem-82515/",
+        "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
+        "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307",
+        "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890"
+      ]
+    },
+    {
+      "id": "u05",
+      "retrieved_sources": [
+        "https://aws.amazon.com/message/101925/",
+        "https://aws.amazon.com/message/2329B7/"
+      ]
+    },
+    {
+      "id": "u09",
+      "retrieved_sources": [
+        "https://incident.io/blog/database-performance",
+        "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/",
+        "https://blog.pythonanywhere.com/189/"
+      ]
+    }
+  ],
+  "models": {
+    "generation": "openai/gpt-oss-120b",
+    "judge": "openai/gpt-oss-20b"
+  },
+  "prompt_versions": {
+    "generation": "aee0b17684f8a797",
+    "judge": "5036875ddac73d29"
+  },
+  "schema_version": 2,
+  "resume": {
+    "resumed": false,
+    "answers_reused": 0,
+    "judgements_reused": 0
+  },
+  "answers": {
+    "metrics": {
+      "unanswerable": {
+        "count": 3,
+        "abstained": 3,
+        "abstention_rate": 1.0
+      },
+      "answerable": {
+        "count": 9,
+        "abstained": 2,
+        "false_abstention_rate": 0.2222222222222222
+      },
+      "latency_seconds": {
+        "mean": 1.2182522886663112,
+        "max": 1.844430122000631
+      },
+      "cost_usd": {
+        "total": 0.0046064999999999995,
+        "known": 12,
+        "unknown": 0
+      },
+      "tokens": 21194,
+      "failed": 0
+    },
+    "questions": [
+      {
+        "id": "f01",
+        "category": "factual",
+        "status": "ok",
+        "abstained": false,
+        "latency_seconds": 1.7437926469974627,
+        "cost_usd": 0.00038625,
+        "tokens": 1720
+      },
+      {
+        "id": "f04",
+        "category": "factual",
+        "status": "ok",
+        "abstained": false,
+        "latency_seconds": 1.3387297179979214,
+        "cost_usd": 0.00039929999999999995,
+        "tokens": 1792
+      },
+      {
+        "id": "f08",
+        "category": "factual",
+        "status": "ok",
+        "abstained": false,
+        "latency_seconds": 1.005971378999675,
+        "cost_usd": 0.00037905,
+        "tokens": 1765
+      },
+      {
+        "id": "f14",
+        "category": "factual",
+        "status": "ok",
+        "abstained": true,
+        "latency_seconds": 1.354073492999305,
+        "cost_usd": 0.00040260000000000003,
+        "tokens": 1946
+      },
+      {
+        "id": "f15",
+        "category": "factual",
+        "status": "ok",
+        "abstained": false,
+        "latency_seconds": 1.0562496539969288,
+        "cost_usd": 0.00044564999999999996,
+        "tokens": 1912
+      },
+      {
+        "id": "x02",
+        "category": "cross-document",
+        "status": "ok",
+        "abstained": true,
+        "latency_seconds": 0.901248858001054,
+        "cost_usd": 0.00034710000000000003,
+        "tokens": 1621
+      },
+      {
+        "id": "x04",
+        "category": "cross-document",
+        "status": "ok",
+        "abstained": false,
+        "latency_seconds": 1.4489933640033996,
+        "cost_usd": 0.00039945,
+        "tokens": 1760
+      },
+      {
+        "id": "x06",
+        "category": "cross-document",
+        "status": "ok",
+        "abstained": false,
+        "latency_seconds": 1.844430122000631,
+        "cost_usd": 0.00044475,
+        "tokens": 1831
+      },
+      {
+        "id": "x09",
+        "category": "cross-document",
+        "status": "ok",
+        "abstained": false,
+        "latency_seconds": 1.6479823809968366,
+        "cost_usd": 0.0005244,
+        "tokens": 1987
+      },
+      {
+        "id": "u01",
+        "category": "unanswerable",
+        "status": "ok",
+        "abstained": true,
+        "latency_seconds": 0.9408140880004794,
+        "cost_usd": 0.00028979999999999994,
+        "tokens": 1665
+      },
+      {
+        "id": "u05",
+        "category": "unanswerable",
+        "status": "ok",
+        "abstained": true,
+        "latency_seconds": 0.507498035000026,
+        "cost_usd": 0.00027885,
+        "tokens": 1562
+      },
+      {
+        "id": "u09",
+        "category": "unanswerable",
+        "status": "ok",
+        "abstained": true,
+        "latency_seconds": 0.8292437250020157,
+        "cost_usd": 0.00030930000000000004,
+        "tokens": 1633
+      }
+    ],
+    "failures": [],
+    "not_run": [],
+    "stop_reason": null,
+    "message": null,
+    "limits": {
+      "requests_per_minute": 20,
+      "tokens_per_minute": 6000,
+      "daily_token_budget": 150000
+    }
+  },
+  "judge": {
+    "label": "approximate",
+    "model": "openai/gpt-oss-20b",
+    "metrics": {
+      "approximate": true,
+      "correctness_mean": 1.8571428571428572,
+      "faithfulness_mean": 2.0,
+      "judged": 7,
+      "failed": 0,
+      "non_abstained": 7,
+      "cost_usd": {
+        "total": 0.0019348500000000001,
+        "known": 7,
+        "unknown": 0
+      },
+      "tokens": 15124
+    },
+    "questions": [
+      {
+        "id": "f01",
+        "category": "factual",
+        "status": "ok",
+        "correctness": 2,
+        "faithfulness": 2,
+        "cost_usd": 0.000172425,
+        "tokens": 1696
+      },
+      {
+        "id": "f04",
+        "category": "factual",
+        "status": "ok",
+        "correctness": 2,
+        "faithfulness": 2,
+        "cost_usd": 0.00027292500000000003,
+        "tokens": 2154
+      },
+      {
+        "id": "f08",
+        "category": "factual",
+        "status": "ok",
+        "correctness": 2,
+        "faithfulness": 2,
+        "cost_usd": 0.00021030000000000002,
+        "tokens": 1892
+      },
+      {
+        "id": "f15",
+        "category": "factual",
+        "status": "ok",
+        "correctness": 2,
+        "faithfulness": 2,
+        "cost_usd": 0.000641925,
+        "tokens": 3468
+      },
+      {
+        "id": "x04",
+        "category": "cross-document",
+        "status": "ok",
+        "correctness": 2,
+        "faithfulness": 2,
+        "cost_usd": 0.0001755,
+        "tokens": 1821
+      },
+      {
+        "id": "x06",
+        "category": "cross-document",
+        "status": "ok",
+        "correctness": 2,
+        "faithfulness": 2,
+        "cost_usd": 0.0002427,
+        "tokens": 2000
+      },
+      {
+        "id": "x09",
+        "category": "cross-document",
+        "status": "ok",
+        "correctness": 1,
+        "faithfulness": 2,
+        "cost_usd": 0.000219075,
+        "tokens": 2093
+      }
+    ],
+    "failures": [],
+    "not_run": [],
+    "stop_reason": null,
+    "message": null
+  }
+}

@@ -10,10 +10,13 @@ from openai import OpenAI
 from pytest import MonkeyPatch
 
 
-def _client(answer: str = "The service recovered after a database failover [1].") -> Mock:
+def _client(
+    answer: str = "The service recovered after a database failover [1].",
+    usage: SimpleNamespace | None = None,
+) -> Mock:
     client = Mock()
     client.chat.completions.create.return_value = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=answer))]
+        choices=[SimpleNamespace(message=SimpleNamespace(content=answer))], usage=usage
     )
     return client
 
@@ -233,7 +236,8 @@ def _two_source_collection() -> Mock:
 @pytest.mark.parametrize(
     ("answer", "numbers"),
     [("Both fit [1][2].", [1, 2]), ("Both fit [1, 2].", [1, 2]), ("Both fit [1-2].", [1, 2]),
-     ("Only B fits [2].", [2])],
+     ("Only B fits [2].", [2]), ("Fits 【1†L1-L4】.", [1]),
+     ("Both fit 【1†L1-L4】【2†L3】.", [1, 2])],
 )
 def test_citations_are_numbered_by_source_and_parse_grouped_references(
     monkeypatch: MonkeyPatch, answer: str, numbers: list[int]
@@ -291,3 +295,130 @@ def test_index_built_with_another_embedding_model_is_rejected(
         pipeline.answer_question("Anything?")
 
     embed.assert_not_called()
+
+
+def _usage(prompt: int = 2_000_000, completion: int = 500_000) -> SimpleNamespace:
+    return SimpleNamespace(prompt_tokens=prompt, completion_tokens=completion)
+
+
+@pytest.fixture(autouse=True)
+def _clean_price_env(monkeypatch: MonkeyPatch) -> None:
+    for name in (
+        "OPENAI_GENERATION_MODEL",
+        "OPENAI_INPUT_PRICE_PER_M",
+        "OPENAI_OUTPUT_PRICE_PER_M",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_cost_is_computed_from_reported_usage_and_configured_prices(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_INPUT_PRICE_PER_M", "2")
+    monkeypatch.setenv("OPENAI_OUTPUT_PRICE_PER_M", "10")
+    _install_providers(monkeypatch, _client(usage=_usage()), _collection())
+
+    result = pipeline.answer_question("How did the service recover?")
+
+    assert result.cost_usd == pytest.approx(9.0)  # 2M * $2/M + 0.5M * $10/M
+
+
+def test_default_prices_apply_to_the_default_generation_model(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    _install_providers(monkeypatch, _client(usage=_usage()), _collection())
+
+    result = pipeline.answer_question("How did the service recover?")
+
+    assert result.cost_usd == pytest.approx(0.60)  # 2M * $0.15/M + 0.5M * $0.60/M
+
+
+def test_cost_is_unavailable_when_usage_is_missing(monkeypatch: MonkeyPatch) -> None:
+    _install_providers(monkeypatch, _client(usage=None), _collection())
+
+    assert pipeline.answer_question("How did the service recover?").cost_usd is None
+
+
+def test_cost_is_unavailable_for_a_custom_model_without_configured_prices(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_GENERATION_MODEL", "other/model")
+    _install_providers(monkeypatch, _client(usage=_usage()), _collection())
+
+    assert pipeline.answer_question("How did the service recover?").cost_usd is None
+
+
+def test_invalid_price_makes_cost_unavailable(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_INPUT_PRICE_PER_M", "free")
+    _install_providers(monkeypatch, _client(usage=_usage()), _collection())
+
+    assert pipeline.answer_question("How did the service recover?").cost_usd is None
+
+
+def test_latency_reports_retrieval_and_generation_separately(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    clock = iter([10.0, 10.5, 12.0])  # start, retrieval done, generation done
+    monkeypatch.setattr("time.perf_counter", lambda: next(clock))
+    _install_providers(monkeypatch, _client(usage=_usage()), _collection())
+
+    result = pipeline.answer_question("How did the service recover?")
+
+    assert result.retrieval_seconds == pytest.approx(0.5)
+    assert result.generation_seconds == pytest.approx(1.5)
+    assert result.latency_seconds == pytest.approx(2.0)
+
+
+def test_abstention_without_generation_has_zero_cost_and_cautious_wording(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    collection = _collection()
+    collection.query.return_value = {"documents": [[]], "metadatas": [[]], "distances": [[]]}
+    _install_providers(monkeypatch, _client(), collection)
+
+    result = pipeline.answer_question("What color was the server room?")
+
+    assert result.cost_usd == 0.0
+    assert result.generation_seconds == 0.0
+    assert "I couldn't find this in the corpus" in result.answer
+    assert "retrieved postmortems do not support an answer" in result.answer
+
+
+def _retrying_answer(
+    monkeypatch: MonkeyPatch, responses: list[httpx2.Response], retries: str | None
+) -> Mock:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    if retries is None:
+        monkeypatch.delenv("OPENAI_MAX_RETRIES", raising=False)
+    else:
+        monkeypatch.setenv("OPENAI_MAX_RETRIES", retries)
+    _install_providers(monkeypatch, _client(), _collection())
+    transport = Mock(side_effect=responses)
+    http_client = httpx2.Client(transport=httpx2.MockTransport(transport))
+    monkeypatch.setattr(pipeline, "OpenAI", partial(OpenAI, http_client=http_client))
+    return transport
+
+
+def _throttled() -> httpx2.Response:
+    return httpx2.Response(429, headers={"retry-after": "0"}, json={"error": {"message": "slow"}})
+
+
+def test_generation_retries_429_then_succeeds(monkeypatch: MonkeyPatch) -> None:
+    ok = httpx2.Response(
+        200, json={"choices": [{"message": {"content": "Failover restored service [1]."}}]}
+    )
+    transport = _retrying_answer(monkeypatch, [_throttled()] * 3 + [ok], None)
+
+    result = pipeline.answer_question("How did the service recover?")
+
+    assert not result.abstained
+    assert transport.call_count == 4
+
+
+def test_generation_gives_up_after_the_configured_retries(monkeypatch: MonkeyPatch) -> None:
+    transport = _retrying_answer(monkeypatch, [_throttled()] * 10, "1")
+
+    with pytest.raises(Exception, match="429|Rate|slow"):
+        pipeline.answer_question("How did the service recover?")
+
+    assert transport.call_count == 2  # first attempt plus one retry

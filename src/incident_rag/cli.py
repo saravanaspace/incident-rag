@@ -8,14 +8,15 @@ from collections.abc import Sequence
 
 from openai import OpenAIError
 
-from incident_rag.pipeline import AnswerResult, answer_question
+from incident_rag.pipeline import AnswerResult, answer_question, format_metrics
 
 
 def format_result(result: AnswerResult) -> str:
     if result.abstained:
-        return f"Abstained: {result.answer}"
+        return f"Abstained: {result.answer}\n\n{format_metrics(result)}"
     lines = [f"Answer: {result.answer}", "", "Sources:"]
     lines.extend(f"[{citation.number}] {citation.describe()}" for citation in result.citations)
+    lines.extend(["", format_metrics(result)])
     return "\n".join(lines)
 
 

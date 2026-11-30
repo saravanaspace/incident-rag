@@ -10,7 +10,6 @@ branch (Bundle A), pass the baseline gate (07), then build 08–10 (Bundle B).
 - [03: Retrieval-only eval for vector mode](./issues/03-retrieval-only-eval-for-vector-mode.md) (blocked by 02)
 - [04: Answer-level eval with rate-limit friendliness](./issues/04-answer-level-eval-with-rate-limit-friendliness.md) (blocked by 01, 03)
 - [05: Judge pass and resumable runs](./issues/05-judge-pass-and-resumable-runs.md) (blocked by 04)
-- [06: Eval results UI tab](./issues/06-eval-results-ui-tab.md) (blocked by 03)
 
 ## Gate (human in the loop)
 
@@ -24,4 +23,12 @@ branch (Bundle A), pass the baseline gate (07), then build 08–10 (Bundle B).
 
 ## Resolved
 
-None.
+- [01: Show latency, estimated cost and a cautious abstention](./issues/01-show-latency-cost-and-cautious-abstention.md)
+  - Context: [pipeline implementation](../../src/incident_rag/pipeline.py),
+    [CLI](../../src/incident_rag/cli.py), [UI](../../src/incident_rag/ui.py).
+- [02: Add a validated eval set](./issues/02-eval-set-and-validator.md): `src/incident_rag/eval.py`, `eval/eval_set.json`, `tests/test_eval.py`, `Makefile`.
+- [03: Retrieval-only eval for vector mode](./issues/03-retrieval-only-eval-for-vector-mode.md): `src/incident_rag/pipeline.py`, `src/incident_rag/eval.py`, `tests/test_eval.py`.
+- [04: Answer-level eval with rate-limit friendliness](./issues/04-answer-level-eval-with-rate-limit-friendliness.md): `src/incident_rag/eval.py`, `src/incident_rag/pacing.py`, `src/incident_rag/pipeline.py`, `tests/test_eval.py`, `tests/test_pacing.py`.
+- [05: Judge pass and resumable runs](./issues/05-judge-pass-and-resumable-runs.md): `src/incident_rag/judge.py`, `src/incident_rag/eval_progress.py`, `src/incident_rag/eval.py`, `tests/test_judge.py`, `tests/test_eval.py`.
+- [06: Eval results UI tab](./issues/06-eval-results-ui-tab.md): `src/incident_rag/ui.py`, `src/incident_rag/eval_results.py`, `tests/test_cli_ui.py`.
+- [07: Run and commit the vector-only baseline](./issues/07-run-and-commit-vector-only-baseline.md): `eval/baselines/vector-baseline-small.json`, `eval/eval_set_small.json`.
