@@ -1,17 +1,17 @@
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import httpx2
 import incident_rag.pipeline as pipeline
 import pytest
 from chromadb.errors import NotFoundError
+from openai import OpenAI
 from pytest import MonkeyPatch
 
 
 def _client(answer: str = "The service recovered after a database failover [1].") -> Mock:
     client = Mock()
-    client.embeddings.create.return_value = SimpleNamespace(
-        data=[SimpleNamespace(embedding=[0.1, 0.2, 0.3])]
-    )
     client.chat.completions.create.return_value = SimpleNamespace(
         choices=[SimpleNamespace(message=SimpleNamespace(content=answer))]
     )
@@ -38,14 +38,17 @@ def _collection() -> Mock:
     return collection
 
 
-def _install_providers(monkeypatch: MonkeyPatch, client: Mock, collection: Mock) -> None:
+def _install_providers(monkeypatch: MonkeyPatch, client: Mock, collection: Mock) -> Mock:
     # Patch only the external provider and vector-store boundaries.
+    embed = Mock(return_value=[[0.1, 0.2, 0.3]])
+    monkeypatch.setattr(pipeline, "embed", embed)
     monkeypatch.setattr(pipeline, "OpenAI", Mock(return_value=client))
     monkeypatch.setattr(
         pipeline,
         "PersistentClient",
         Mock(return_value=SimpleNamespace(get_collection=Mock(return_value=collection))),
     )
+    return embed
 
 
 def test_chunk_text_uses_fixed_size_and_overlap() -> None:
@@ -63,7 +66,7 @@ def test_answer_question_returns_citations_and_scored_retrieved_chunks(
 ) -> None:
     client = _client()
     collection = _collection()
-    _install_providers(monkeypatch, client, collection)
+    embed = _install_providers(monkeypatch, client, collection)
 
     result = pipeline.answer_question("How did the service recover?")
 
@@ -85,11 +88,9 @@ def test_answer_question_returns_citations_and_scored_retrieved_chunks(
         )
     ]
     assert collection.query.call_args.kwargs["n_results"] == pipeline.TOP_K
-    assert client.embeddings.create.call_args.kwargs["model"] == "text-embedding-3-small"
-    assert client.embeddings.create.call_args.kwargs["input"] == (
-        "How did the service recover?"
-    )
-    assert client.chat.completions.create.call_args.kwargs["model"] == "gpt-6-luna"
+    embed.assert_called_once_with(["How did the service recover?"])
+    assert pipeline.embedding_model() == "BAAI/bge-small-en-v1.5"
+    assert client.chat.completions.create.call_args.kwargs["model"] == "openai/gpt-oss-120b"
     prompt = "\n".join(
         message["content"]
         for message in client.chat.completions.create.call_args.kwargs["messages"]
@@ -113,7 +114,7 @@ def test_answer_question_reports_model_abstention(monkeypatch: MonkeyPatch) -> N
 
 
 def test_answer_question_uses_configured_models(monkeypatch: MonkeyPatch) -> None:
-    monkeypatch.setenv("OPENAI_EMBEDDING_MODEL", "embedding-test")
+    monkeypatch.setenv("EMBEDDING_MODEL", "embedding-test")
     monkeypatch.setenv("OPENAI_GENERATION_MODEL", "generation-test")
     client = _client()
     collection = _collection()
@@ -121,8 +122,40 @@ def test_answer_question_uses_configured_models(monkeypatch: MonkeyPatch) -> Non
 
     pipeline.answer_question("How did the service recover?")
 
-    assert client.embeddings.create.call_args.kwargs["model"] == "embedding-test"
+    assert pipeline.embedding_model() == "embedding-test"
     assert client.chat.completions.create.call_args.kwargs["model"] == "generation-test"
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected_url"),
+    [
+        (None, "https://api.groq.com/openai/v1/chat/completions"),
+        ("https://generation.example/v1", "https://generation.example/v1/chat/completions"),
+    ],
+)
+def test_answer_question_uses_default_or_configured_generation_endpoint(
+    monkeypatch: MonkeyPatch, base_url: str | None, expected_url: str
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    if base_url is None:
+        monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("OPENAI_BASE_URL", base_url)
+    _install_providers(monkeypatch, _client(), _collection())
+    transport = Mock(
+        return_value=httpx2.Response(
+            200, json={"choices": [{"message": {"content": "Failover restored service [1]."}}]}
+        )
+    )
+
+    with httpx2.Client(transport=httpx2.MockTransport(transport)) as http_client:
+        monkeypatch.setattr(pipeline, "OpenAI", partial(OpenAI, http_client=http_client))
+
+        result = pipeline.answer_question("How did the service recover?")
+
+    assert result.answer == "Failover restored service [1]."
+    transport.assert_called_once()
+    assert str(transport.call_args.args[0].url) == expected_url
 
 
 def test_answer_question_abstains_without_calling_generation_when_nothing_is_retrieved(
@@ -209,6 +242,8 @@ def test_citations_are_numbered_by_source_and_parse_grouped_references(
 
 def test_missing_index_fails_before_calling_providers(monkeypatch: MonkeyPatch) -> None:
     client = _client()
+    embed = Mock()
+    monkeypatch.setattr(pipeline, "embed", embed)
     monkeypatch.setattr(pipeline, "OpenAI", Mock(return_value=client))
     monkeypatch.setattr(
         pipeline,
@@ -219,19 +254,19 @@ def test_missing_index_fails_before_calling_providers(monkeypatch: MonkeyPatch) 
     with pytest.raises(pipeline.IndexNotReadyError, match="make ingest"):
         pipeline.answer_question("Anything?")
 
-    client.embeddings.create.assert_not_called()
+    embed.assert_not_called()
 
 
 def test_empty_index_fails_before_calling_providers(monkeypatch: MonkeyPatch) -> None:
     client = _client()
     collection = _collection()
     collection.count.return_value = 0
-    _install_providers(monkeypatch, client, collection)
+    embed = _install_providers(monkeypatch, client, collection)
 
     with pytest.raises(pipeline.IndexNotReadyError, match="empty"):
         pipeline.answer_question("Anything?")
 
-    client.embeddings.create.assert_not_called()
+    embed.assert_not_called()
 
 
 def test_index_built_with_another_embedding_model_is_rejected(
@@ -240,9 +275,9 @@ def test_index_built_with_another_embedding_model_is_rejected(
     client = _client()
     collection = _collection()
     collection.metadata = {pipeline.EMBEDDING_MODEL_KEY: "some-other-model"}
-    _install_providers(monkeypatch, client, collection)
+    embed = _install_providers(monkeypatch, client, collection)
 
     with pytest.raises(pipeline.IndexNotReadyError, match="some-other-model"):
         pipeline.answer_question("Anything?")
 
-    client.embeddings.create.assert_not_called()
+    embed.assert_not_called()

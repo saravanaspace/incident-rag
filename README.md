@@ -11,7 +11,7 @@ The project targets Python 3.11 and uses [uv](https://docs.astral.sh/uv/):
 
 ```sh
 uv sync --group dev
-export OPENAI_API_KEY=...        # never commit this; .env files are gitignored
+cp .env.example .env            # then put your Groq API key in .env (gitignored)
 make ingest                      # fetch, cache, chunk, embed and index the corpus
 make ask QUESTION="How did Cloudflare's leap second incident happen?"
 make ui                          # Streamlit page with answer, sources, retrieved chunks
@@ -24,7 +24,7 @@ make hooks                       # once per clone: run `make test` before every 
 
 | Command | What it does |
 | --- | --- |
-| `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without calling the embedding API, changed sources are replaced, and sources removed from the manifest are deleted. |
+| `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without re-embedding, changed sources are replaced, and sources removed from the manifest are deleted. |
 | `make ask QUESTION="..."` | Answers one question and prints the answer and numbered sources. An abstention prints `Abstained: ...`. Errors (no index, no credentials) print `error: ...` and exit 1. |
 | `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. Each answer has a "Retrieved chunks" panel with scores. |
 | `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero below 20 valid entries. |
@@ -35,12 +35,16 @@ make hooks                       # once per clone: run `make test` before every 
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | Provider credentials (required for `ingest`, `ask`, `ui`) | none |
-| `OPENAI_EMBEDDING_MODEL` | Embedding model | `text-embedding-3-small` |
-| `OPENAI_GENERATION_MODEL` | Answer-generation model | `gpt-6-luna` |
+| `OPENAI_API_KEY` | Generation provider key; with the default base URL this is a [Groq](https://console.groq.com/keys) key (required for `ask`, `ui`) | none |
+| `OPENAI_BASE_URL` | OpenAI-compatible generation endpoint | `https://api.groq.com/openai/v1` |
+| `OPENAI_GENERATION_MODEL` | Answer-generation model | `openai/gpt-oss-120b` |
+| `EMBEDDING_MODEL` | Local [fastembed](https://github.com/qdrant/fastembed) embedding model | `BAAI/bge-small-en-v1.5` |
+
+`make` loads `.env` automatically. Embeddings run locally (the model is
+downloaded once on first use), so `ingest` needs no API key.
 
 The index records the embedding model it was built with. If you change
-`OPENAI_EMBEDDING_MODEL`, querying fails with a message telling you to delete
+`EMBEDDING_MODEL`, querying fails with a message telling you to delete
 `data/chroma/` and rerun `make ingest`.
 
 Retrieval settings are fixed for Phase 1: the five closest chunks from a cosine
@@ -52,12 +56,13 @@ similarity index; documents are split into 1,000-character chunks with
 1. `make ingest` reads [`corpus/manifest.json`](corpus/manifest.json), downloads
    each source (`fetch_url` when set, otherwise `source_url`), converts HTML to
    Markdown, and caches the text in `data/cache/`.
-2. Chunks are sent to the **embedding provider** (OpenAI) and stored with their
+2. Chunks are embedded **locally** (fastembed; corpus text never leaves the
+   machine) and stored with their
    source metadata in a persistent local Chroma index (`data/chroma/`).
 3. For a question, the shared pipeline
    ([`pipeline.answer_question`](src/incident_rag/pipeline.py), used by both the
-   CLI and the UI) embeds the question, retrieves the top chunks, and sends the
-   **question plus the retrieved excerpts** to the **generation provider**.
+   CLI and the UI) embeds the question locally, retrieves the top chunks, and sends the
+   **question plus the retrieved excerpts** to the **generation provider** (Groq by default).
 4. The prompt requires answers to use only the retrieved evidence, cite source
    numbers such as `[1]`, and reply `INSUFFICIENT_EVIDENCE` otherwise. The
    returned citations are only the sources the answer cites; an answer that
@@ -103,7 +108,7 @@ uv run python -m incident_rag.discover --limit 24 --output data/corpus-candidate
 
 ## Manual smoke test
 
-Automated tests mock all provider calls. With `OPENAI_API_KEY` set:
+Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in `.env`:
 
 1. `make ingest`, then run it again; the second run should report every
    document as unchanged.

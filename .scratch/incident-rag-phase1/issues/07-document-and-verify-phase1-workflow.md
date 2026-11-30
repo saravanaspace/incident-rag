@@ -9,7 +9,7 @@
 - [x] Documentation explains setup, ingestion, asking questions, starting the UI, and running tests ([README](../../../README.md)).
 - [x] Required environment variables, model defaults, provider data flow, and secret-handling rules are documented.
 - [x] Corpus handling (license not an eligibility criterion, local-only text and index) and the insufficient-corpus behavior are documented.
-- [x] The test target is verified without network access or API credentials (`make test`: 67 tests, strict mypy).
+- [x] The test target is verified without network access or API credentials (`make test`: 69 tests, strict mypy).
 - [ ] Manual API-backed answer and unanswerable-question checks are recorded.
 - [ ] A UI walkthrough with two unrelated questions confirms independent answers and captured screenshot evidence.
 

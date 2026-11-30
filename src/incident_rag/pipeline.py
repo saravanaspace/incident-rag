@@ -5,11 +5,13 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Sequence
+from functools import lru_cache
 from dataclasses import dataclass
 from typing import Any, cast
 
 from chromadb import Collection, PersistentClient
 from chromadb.errors import NotFoundError
+from fastembed import TextEmbedding
 from openai import OpenAI
 
 from incident_rag.paths import VECTOR_STORE_DIR
@@ -20,8 +22,9 @@ CHUNK_OVERLAP = 200
 COLLECTION_NAME = "postmortems"
 EMBEDDING_MODEL_KEY = "embedding_model"
 
-DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
-DEFAULT_GENERATION_MODEL = "gpt-6-luna"
+DEFAULT_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
+DEFAULT_GENERATION_MODEL = "openai/gpt-oss-120b"
+DEFAULT_GENERATION_BASE_URL = "https://api.groq.com/openai/v1"
 ABSTENTION_TOKEN = "INSUFFICIENT_EVIDENCE"
 ABSTENTION_MESSAGE = "I couldn't find supporting evidence in the retrieved documents."
 
@@ -78,7 +81,20 @@ def chunk_text(text: str) -> list[str]:
 
 
 def embedding_model() -> str:
-    return os.getenv("OPENAI_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
+    return os.getenv("EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
+
+
+@lru_cache(maxsize=1)
+def _embedder(model: str) -> TextEmbedding:
+    return TextEmbedding(model_name=model)
+
+
+def embed(texts: Sequence[str]) -> list[list[float]]:
+    """Embed texts locally; no text leaves the machine."""
+    return [
+        [float(value) for value in vector]
+        for vector in _embedder(embedding_model()).embed(list(texts))
+    ]
 
 
 def open_collection(*, create: bool = False) -> Collection:
@@ -194,15 +210,7 @@ def answer_question(question: str) -> AnswerResult:
     if collection.count() == 0:
         raise IndexNotReadyError("The local index is empty; run `make ingest` first.")
 
-    client = OpenAI()
-    embedding_response = client.embeddings.create(
-        model=embedding_model(),
-        input=question,
-    )
-    if not embedding_response.data:
-        raise RuntimeError("Embedding provider returned no embedding")
-
-    chunks = _retrieved_chunks(collection, embedding_response.data[0].embedding)
+    chunks = _retrieved_chunks(collection, embed([question])[0])
     if not chunks:
         return AnswerResult(
             answer=ABSTENTION_MESSAGE,
@@ -211,7 +219,9 @@ def answer_question(question: str) -> AnswerResult:
             abstained=True,
         )
 
-    response = client.chat.completions.create(
+    response = OpenAI(
+        base_url=os.getenv("OPENAI_BASE_URL", DEFAULT_GENERATION_BASE_URL)
+    ).chat.completions.create(
         model=os.getenv("OPENAI_GENERATION_MODEL", DEFAULT_GENERATION_MODEL),
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},

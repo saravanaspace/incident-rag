@@ -29,16 +29,15 @@ def _document(name: str = "a", text: str = TEXT, **changes: object) -> Candidate
     return replace(document, **changes)  # type: ignore[arg-type]
 
 
-def _client() -> Mock:
-    def create(*, model: str, input: str | list[str]) -> SimpleNamespace:
-        texts = [input] if isinstance(input, str) else input
-        return SimpleNamespace(
-            data=[SimpleNamespace(index=i, embedding=[1.0, 0.0]) for i in range(len(texts))]
-        )
+@pytest.fixture(autouse=True)
+def embed(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    mock = Mock(side_effect=lambda texts: [[1.0, 0.0] for _ in texts])
+    monkeypatch.setattr(pipeline, "embed", mock)
+    return mock
 
-    client = Mock()
-    client.embeddings.create.side_effect = create
-    return client
+
+def _client() -> Mock:
+    return Mock()
 
 
 @pytest.fixture
@@ -53,22 +52,21 @@ def _loader(texts: dict[str, str]) -> Callable[[CandidateDocument], str]:
 
 
 def test_rerunning_ingestion_does_not_duplicate_unchanged_documents(
-    collection: Collection,
+    collection: Collection, embed: Mock
 ) -> None:
     documents = [_document("a"), _document("b")]
     load = _loader({d.source_url: TEXT for d in documents})
-    client = _client()
 
-    first = ingest.ingest(documents, collection=collection, client=client, load=load)
+    first = ingest.ingest(documents, collection=collection, load=load)
     count = collection.count()
-    calls = client.embeddings.create.call_count
-    second = ingest.ingest(documents, collection=collection, client=client, load=load)
+    calls = embed.call_count
+    second = ingest.ingest(documents, collection=collection, load=load)
 
     assert (first.added, first.unchanged) == (2, 0)
     assert (second.added, second.unchanged) == (0, 2)
     assert count == first.chunks_added > 2
     assert collection.count() == count
-    assert client.embeddings.create.call_count == calls
+    assert embed.call_count == calls
 
 
 def test_chunks_keep_source_metadata_without_null_values(collection: Collection) -> None:
@@ -82,7 +80,6 @@ def test_chunks_keep_source_metadata_without_null_values(collection: Collection)
     ingest.ingest(
         [licensed, unlicensed],
         collection=collection,
-        client=_client(),
         load=_loader({licensed.source_url: TEXT, unlicensed.source_url: TEXT}),
     )
 
@@ -108,12 +105,11 @@ def test_changed_text_replaces_chunks_and_removed_documents_are_deleted(
     collection: Collection,
 ) -> None:
     a, b = _document("a"), _document("b")
-    client = _client()
-    ingest.ingest([a, b], collection=collection, client=client, load=_loader({a.source_url: TEXT, b.source_url: TEXT}))
+    ingest.ingest([a, b], collection=collection, load=_loader({a.source_url: TEXT, b.source_url: TEXT}))
 
     new_text = "A completely different postmortem. " * 40
     summary = ingest.ingest(
-        [a], collection=collection, client=client, load=_loader({a.source_url: new_text})
+        [a], collection=collection, load=_loader({a.source_url: new_text})
     )
 
     assert (summary.added, summary.removed) == (1, 1)
@@ -156,8 +152,6 @@ def test_load_text_keeps_markdown_sources_unconverted(collection: Collection) ->
 def test_main_refuses_to_ingest_when_gate_is_closed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    openai = Mock()
-    monkeypatch.setattr(ingest, "OpenAI", openai)
     monkeypatch.setattr(
         ingest,
         "require_ingestion_enabled",
@@ -166,7 +160,6 @@ def test_main_refuses_to_ingest_when_gate_is_closed(
 
     assert ingest.main() == 1
     assert "Approved 2 of 20" in capsys.readouterr().err
-    openai.assert_not_called()
 
 
 def test_ingested_chunks_are_retrievable_with_citations(
@@ -174,7 +167,7 @@ def test_ingested_chunks_are_retrievable_with_citations(
 ) -> None:
     document = _document("a")
     client = _client()
-    ingest.ingest([document], collection=collection, client=client, load=_loader({document.source_url: TEXT}))
+    ingest.ingest([document], collection=collection, load=_loader({document.source_url: TEXT}))
     client.chat.completions.create.return_value = SimpleNamespace(
         choices=[SimpleNamespace(message=SimpleNamespace(content="Failover restored service [1]."))]
     )
