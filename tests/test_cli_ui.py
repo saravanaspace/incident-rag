@@ -71,10 +71,11 @@ def test_cli_reports_pipeline_errors_without_a_traceback(
 
 
 def test_ui_shows_answer_citations_chunks_and_answers_questions_independently(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     answer = Mock(side_effect=[ANSWERED, ABSTAINED])
     monkeypatch.setattr(pipeline, "answer_question", answer)
+    monkeypatch.setattr(eval_results, "RESULTS_PATH", tmp_path / "missing.json")
     app = AppTest.from_file(str(Path(pipeline.__file__).with_name("ui.py")))
     app.run()
 

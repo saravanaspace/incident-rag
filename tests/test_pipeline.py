@@ -236,7 +236,8 @@ def _two_source_collection() -> Mock:
 @pytest.mark.parametrize(
     ("answer", "numbers"),
     [("Both fit [1][2].", [1, 2]), ("Both fit [1, 2].", [1, 2]), ("Both fit [1-2].", [1, 2]),
-     ("Only B fits [2].", [2])],
+     ("Only B fits [2].", [2]), ("Fits 【1†L1-L4】.", [1]),
+     ("Both fit 【1†L1-L4】【2†L3】.", [1, 2])],
 )
 def test_citations_are_numbered_by_source_and_parse_grouped_references(
     monkeypatch: MonkeyPatch, answer: str, numbers: list[int]
