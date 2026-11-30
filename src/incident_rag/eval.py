@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
+from datetime import datetime, timezone
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 from incident_rag.corpus import load_manifest
-from incident_rag.paths import PROJECT_ROOT
+from incident_rag import pipeline
+from incident_rag.paths import DATA_DIR, PROJECT_ROOT
 
 EVAL_SET_PATH = PROJECT_ROOT / "eval" / "eval_set.json"
+RESULTS_PATH = DATA_DIR / "eval-latest.json"
 
 
 class EvalSetError(ValueError):
@@ -120,9 +125,128 @@ def format_summary(questions: Sequence[EvalQuestion]) -> str:
     return "\n".join(lines)
 
 
+def _distinct_sources(chunks: Sequence[pipeline.RetrievedChunk]) -> list[str]:
+    return list(dict.fromkeys(c.citation.source_url for c in chunks))
+
+
+def _mean(values: Sequence[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def _category_metrics(rows: Sequence[dict[str, Any]], coverage: bool = False) -> dict[str, Any]:
+    metrics: dict[str, Any] = {
+        "hit_rate": _mean([float(r["hit"]) for r in rows]),
+        "mrr": _mean([1 / r["rank"] if r["rank"] else 0.0 for r in rows]),
+    }
+    if coverage:
+        metrics["source_coverage"] = _mean([r["coverage"] for r in rows])
+    return metrics
+
+
+def run_retrieval_eval(
+    questions: Sequence[EvalQuestion],
+    *,
+    eval_path: Path = EVAL_SET_PATH,
+    results_path: Path | None = None,
+    mode: str = pipeline.DEFAULT_RETRIEVAL_MODE,
+    retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] = pipeline.retrieve,
+) -> dict[str, Any]:
+    """Score the Retrieval step only; generation is never invoked."""
+    rows: list[dict[str, Any]] = []
+    unanswerable: list[dict[str, Any]] = []
+    for question in questions:
+        sources = _distinct_sources(retrieve(question.question, mode))
+        if question.category is Category.UNANSWERABLE:
+            unanswerable.append({"id": question.id, "retrieved_sources": sources})
+            continue
+        found = [sources.index(s) + 1 for s in question.expected_sources if s in sources]
+        rows.append(
+            {
+                "id": question.id,
+                "category": question.category.value,
+                "rank": min(found) if found else None,
+                "hit": bool(found),
+                "coverage": len(found) / len(question.expected_sources),
+                "expected_sources": list(question.expected_sources),
+                "retrieved_sources": sources,
+            }
+        )
+
+    by_category = {
+        c: [r for r in rows if r["category"] == c.value]
+        for c in (Category.FACTUAL, Category.CROSS_DOCUMENT)
+    }
+    metrics: dict[str, Any] = {
+        "answerable": len(rows),
+        "category_counts": {c.value: len(r) for c, r in by_category.items()},
+        "overall": _category_metrics(rows),
+        Category.FACTUAL.value: _category_metrics(by_category[Category.FACTUAL]),
+        Category.CROSS_DOCUMENT.value: _category_metrics(
+            by_category[Category.CROSS_DOCUMENT], coverage=True
+        ),
+        "unanswerable": len(unanswerable),
+    }
+    results: dict[str, Any] = {
+        "kind": "retrieval-only",
+        "status": "complete",
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "eval_set": {
+            "sha256": hashlib.sha256(eval_path.read_bytes()).hexdigest(),
+            "size": len(questions),
+        },
+        "index": pipeline.index_identity(),
+        "mode": mode,
+        "settings": {
+            "top_k": pipeline.TOP_K,
+            "chunk_size": pipeline.CHUNK_SIZE,
+            "chunk_overlap": pipeline.CHUNK_OVERLAP,
+        },
+        "metrics": metrics,
+        "questions": rows,
+        "unanswerable": unanswerable,
+    }
+    if results_path is not None:
+        results_path.parent.mkdir(parents=True, exist_ok=True)
+        results_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    return results
+
+
+def _pct(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.3f}"
+
+
+def format_retrieval_report(results: dict[str, Any]) -> str:
+    metrics = results["metrics"]
+    counts = metrics["category_counts"]
+    lines = [
+        f"Retrieval-only eval (mode: {results['mode']}, top {results['settings']['top_k']})",
+        f"Answerable: {metrics['answerable']} "
+        + ", ".join(f"{k}: {v}" for k, v in counts.items())
+        + f"; unanswerable (excluded): {metrics['unanswerable']}",
+    ]
+    for label, key in (("overall", "overall"), ("factual", "factual"),
+                       ("cross-document", "cross-document")):
+        m = metrics[key]
+        line = f"  {label}: hit rate {_pct(m['hit_rate'])}, MRR {_pct(m['mrr'])}"
+        if "source_coverage" in m:
+            line += f", source coverage {_pct(m['source_coverage'])}"
+        lines.append(line)
+    lines.append("Per question (rank of first expected source):")
+    for r in results["questions"]:
+        rank = f"rank {r['rank']}" if r["hit"] else "MISS"
+        lines.append(f"  {r['id']}: {rank}")
+        lines += [f"      {s}" for s in r["retrieved_sources"]]
+    return "\n".join(lines)
+
+
 def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate the eval set.")
     parser.add_argument("--path", type=Path, default=EVAL_SET_PATH, help="eval set JSON file")
+    parser.add_argument(
+        "--retrieval-only",
+        action="store_true",
+        help="score retrieval (hit rate, MRR) without generation",
+    )
     args = parser.parse_args(argv)
     try:
         questions = load_eval_set(args.path, known_sources)
@@ -130,6 +254,16 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
         print(f"Invalid eval set: {error}", file=sys.stderr)
         return 1
     print(format_summary(questions))
+    if args.retrieval_only:
+        try:
+            results = run_retrieval_eval(
+                questions, eval_path=args.path, results_path=RESULTS_PATH
+            )
+        except pipeline.IndexNotReadyError as error:
+            print(error, file=sys.stderr)
+            return 1
+        print(format_retrieval_report(results))
+        print(f"Results written to {RESULTS_PATH}")
     return 0
 
 

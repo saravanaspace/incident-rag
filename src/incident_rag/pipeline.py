@@ -27,6 +27,8 @@ EMBEDDING_MODEL_KEY = "embedding_model"
 DEFAULT_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 DEFAULT_GENERATION_MODEL = "openai/gpt-oss-120b"
 DEFAULT_GENERATION_BASE_URL = "https://api.groq.com/openai/v1"
+RETRIEVAL_MODES = ("vector",)
+DEFAULT_RETRIEVAL_MODE = "vector"
 ABSTENTION_TOKEN = "INSUFFICIENT_EVIDENCE"
 ABSTENTION_MESSAGE = (
     "I couldn't find this in the corpus. The retrieved postmortems do not support "
@@ -262,17 +264,33 @@ def _estimated_cost(usage: Any, model: str) -> float | None:
     return (prompt * input_price + completion * output_price) / 1_000_000
 
 
+def retrieve(question: str, mode: str = DEFAULT_RETRIEVAL_MODE) -> list[RetrievedChunk]:
+    """Return the top `TOP_K` chunks for a question using the given retrieval mode."""
+    if mode not in RETRIEVAL_MODES:
+        raise ValueError(f"unknown retrieval mode {mode!r}; expected one of {RETRIEVAL_MODES}")
+    collection = open_collection()
+    if collection.count() == 0:
+        raise IndexNotReadyError("The local index is empty; run `make ingest` first.")
+    return _retrieved_chunks(collection, embed([question])[0])
+
+
+def index_identity() -> dict[str, object]:
+    """Describe the index a retrieval run was scored against."""
+    collection = open_collection()
+    return {
+        "collection": COLLECTION_NAME,
+        "embedding_model": embedding_model(),
+        "chunks": collection.count(),
+    }
+
+
 def answer_question(question: str) -> AnswerResult:
     """Answer one question independently using the persistent local index."""
     if not question.strip():
         raise ValueError("question must not be empty")
 
     started = time.perf_counter()
-    collection = open_collection()
-    if collection.count() == 0:
-        raise IndexNotReadyError("The local index is empty; run `make ingest` first.")
-
-    chunks = _retrieved_chunks(collection, embed([question])[0])
+    chunks = retrieve(question)
     retrieved_at = time.perf_counter()
     retrieval_seconds = retrieved_at - started
     if not chunks:

@@ -2,6 +2,7 @@
 /data/cache/
 /data/chroma/
 /data/corpus-candidates*.json
+/data/eval-latest.json
 
 # Environment-based credentials
 .env

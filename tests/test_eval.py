@@ -117,3 +117,106 @@ def test_committed_eval_set_is_valid_against_the_manifest() -> None:
     assert counts[evalset.Category.FACTUAL] >= 12
     assert counts[evalset.Category.CROSS_DOCUMENT] >= 8
     assert counts[evalset.Category.UNANSWERABLE] >= 8
+
+
+# --- retrieval-only eval -------------------------------------------------
+
+SRC = {n: f"https://{n}.example/pm" for n in "abce"}
+VECTORS = {
+    "chunk a1": [1.0, 0.0, 0.0],
+    "chunk a2": [0.95, 0.05, 0.0],
+    "chunk b1": [0.7, 0.7, 0.0],
+    "chunk c1": [0.0, 0.0, 1.0],
+    "near a": [1.0, 0.0, 0.0],
+    "near c": [0.0, 0.0, 1.0],
+}
+
+
+@pytest.fixture
+def index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import incident_rag.pipeline as pipeline
+
+    monkeypatch.setattr(pipeline, "VECTOR_STORE_DIR", tmp_path / "chroma")
+    monkeypatch.setattr(pipeline, "embed", lambda texts: [VECTORS[t] for t in texts])
+    collection = pipeline.open_collection(create=True)
+    for chunk, name in [("a1", "a"), ("a2", "a"), ("b1", "b"), ("c1", "c")]:
+        collection.add(
+            ids=[chunk],
+            documents=[f"chunk {chunk}"],
+            embeddings=[VECTORS[f"chunk {chunk}"]],
+            metadatas=[{"title": name, "company": name, "source_url": SRC[name]}],
+        )
+
+
+def _synthetic_set(tmp_path: Path) -> Path:
+    def q(id_: str, text: str, category: str, names: str) -> dict[str, Any]:
+        return {
+            "id": id_,
+            "question": text,
+            "category": category,
+            "expected_sources": [SRC[n] for n in names],
+        }
+
+    return _write(
+        tmp_path,
+        [
+            q("f1", "near a", "factual", "b"),  # a, a, b, c -> b at distinct rank 2
+            q("f2", "near c", "factual", "c"),  # rank 1
+            q("f3", "near a", "factual", "e"),  # source e is not indexed: miss
+            q("x1", "near a", "cross-document", "be"),  # b at rank 2, covers 1 of 2
+            q("u1", "near c", "unanswerable", ""),
+        ],
+    )
+
+
+def test_retrieval_only_scores_distinct_sources_and_writes_latest_file(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import incident_rag.pipeline as pipeline
+
+    monkeypatch.setattr(pipeline, "OpenAI", pytest.fail)  # generation must never run
+    results_path = tmp_path / "latest.json"
+    eval_path = _synthetic_set(tmp_path)
+
+    results = evalset.run_retrieval_eval(
+        evalset.load_eval_set(eval_path, known_sources=set(SRC.values())),
+        eval_path=eval_path,
+        results_path=results_path,
+    )
+
+    metrics = results["metrics"]
+    assert metrics["answerable"] == 4
+    assert metrics["category_counts"] == {"factual": 3, "cross-document": 1}
+    assert metrics["overall"] == {"hit_rate": 0.75, "mrr": 0.5}
+    assert metrics["factual"] == {"hit_rate": 2 / 3, "mrr": 0.5}
+    assert metrics["cross-document"] == {"hit_rate": 1.0, "mrr": 0.5, "source_coverage": 0.5}
+    by_id = {r["id"]: r for r in results["questions"]}
+    assert by_id["f1"]["rank"] == 2 and by_id["f1"]["hit"] is True
+    assert by_id["f1"]["retrieved_sources"] == [SRC["a"], SRC["b"], SRC["c"]]
+    assert by_id["f3"]["rank"] is None and by_id["f3"]["hit"] is False
+    assert results["unanswerable"] == [{"id": "u1", "retrieved_sources": [SRC["c"], SRC["a"], SRC["b"]]}]
+    assert "u1" not in by_id
+
+    saved = json.loads(results_path.read_text(encoding="utf-8"))
+    assert saved == results
+    assert saved["status"] == "complete"
+    assert saved["mode"] == "vector" and saved["settings"]["top_k"] == 5
+    assert saved["eval_set"]["size"] == 5 and len(saved["eval_set"]["sha256"]) == 64
+    assert saved["index"]["chunks"] == 4 and saved["timestamp"]
+
+
+def test_main_retrieval_only_runs_without_generation_key(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
+
+    code = evalset.main(
+        ["--retrieval-only", "--path", str(_synthetic_set(tmp_path))],
+        known_sources=set(SRC.values()),
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "hit rate" in out and "MRR" in out
+    assert (tmp_path / "latest.json").exists()
