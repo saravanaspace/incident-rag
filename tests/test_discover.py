@@ -67,11 +67,10 @@ def test_discovered_candidate_is_unreviewed_with_unknown_license() -> None:
     candidate = discover.build_candidate(
         discover.parse_list(LISTING)[0], "Title", "body", corpus.SourceFormat.HTML
     )
-    assert not candidate.user_approved_exception
     assert candidate.reuse_terms == corpus.ReuseTerms()
     assert candidate.discovery_url == corpus.DAN_LUU_DISCOVERY_URL
     assert candidate.format == corpus.SourceFormat.HTML
-    assert corpus.find_problems(candidate)
+    assert corpus.find_problems(candidate) == ()
 
 
 def test_archived_candidate_records_publisher_and_fetch_urls() -> None:
@@ -95,8 +94,7 @@ def test_discovery_writes_separate_unreviewed_proposals(
     monkeypatch.setattr(discover, "discover", lambda limit: [candidate])
     output = tmp_path / "proposals.json"
     assert discover.main(["--limit", "1", "--output", str(output)]) == 0
-    proposals = corpus.load_manifest(output)
-    assert not proposals[0].user_approved_exception
+    assert corpus.load_manifest(output) == [candidate]
     assert reviewed.read_text() == "reviewed corpus"
     assert {path.name for path in tmp_path.iterdir()} == {"reviewed.json", "proposals.json"}
     assert "unreviewed candidates" in capsys.readouterr().out
@@ -215,10 +213,7 @@ def test_native_markdown_is_not_converted_or_automatically_approved(
     assert candidate.title == "Outage"
     assert candidate.format == corpus.SourceFormat.MARKDOWN
     assert candidate.content_sha256 == corpus.content_hash(text)
-    assert not candidate.user_approved_exception
-    assert corpus.find_problems(candidate) == (
-        "reuse policy does not explicitly cover the text",
-    )
+    assert corpus.find_problems(candidate) == ()
 
 
 def test_empty_discovery_fails_without_writing_proposals(

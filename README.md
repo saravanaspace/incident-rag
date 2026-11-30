@@ -1,116 +1,125 @@
 # Incident RAG
 
 A starter-friendly retrieval-augmented generation (RAG) app for exploring
-public incident postmortems. The approved Phase 1 specification and acceptance
-criteria are in
+public incident postmortems. It is a local prototype. The approved Phase 1
+specification and acceptance criteria are in
 [`.scratch/incident-rag-phase1/spec.md`](.scratch/incident-rag-phase1/spec.md).
 
-## Development setup
+## Quick start
 
-The project targets Python 3.11 and uses [uv](https://docs.astral.sh/uv/) for
-dependency management:
+The project targets Python 3.11 and uses [uv](https://docs.astral.sh/uv/):
 
 ```sh
 uv sync --group dev
-make test
+export OPENAI_API_KEY=...        # never commit this; .env files are gitignored
+make ingest                      # fetch, cache, chunk, embed and index the corpus
+make ask QUESTION="How did Cloudflare's leap second incident happen?"
+make ui                          # Streamlit page with answer, sources, retrieved chunks
+make test                        # offline: pytest + strict mypy
 ```
 
-`make test` runs the offline pytest suite and strict mypy checks. Neither
-requires API credentials or makes network requests.
+`make test` needs no API credentials and makes no network requests.
+`make verify-corpus` validates the manifest and prints the corpus counts.
 
-The `make ingest`, `make ask QUESTION="..."`, and `make ui` targets are the
-planned entry points for ingestion, the CLI, and Streamlit UI; their application
-modules are added by subsequent implementation tasks. The shared
-`incident_rag.pipeline.answer_question` function is implemented and is the
-common interface those callers will use. Evaluation is part of the later
-evaluation phase.
+| Command | What it does |
+| --- | --- |
+| `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without calling the embedding API, changed sources are replaced, and sources removed from the manifest are deleted. |
+| `make ask QUESTION="..."` | Answers one question and prints the answer and numbered sources. An abstention prints `Abstained: ...`. Errors (no index, no credentials) print `error: ...` and exit 1. |
+| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. Each answer has a "Retrieved chunks" panel with scores. |
+| `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero below 20 valid entries. |
+| `make discover-corpus` | Proposes new candidates from Dan Luu's list (needs network). |
+| `make eval` | Planned for Phase 2; not implemented yet. |
 
-Source cache files belong in `data/cache/`, and the persistent Chroma index
-belongs in `data/chroma/`. Both paths, along with local environment files, are
-excluded from version control.
+## Configuration
 
-## Planned MVP
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | Provider credentials (required for `ingest`, `ask`, `ui`) | none |
+| `OPENAI_EMBEDDING_MODEL` | Embedding model | `text-embedding-3-small` |
+| `OPENAI_GENERATION_MODEL` | Answer-generation model | `gpt-6-luna` |
 
-The first phase will provide:
+The index records the embedding model it was built with. If you change
+`OPENAI_EMBEDDING_MODEL`, querying fails with a message telling you to delete
+`data/chroma/` and rerun `make ingest`.
 
-- A CLI and a minimal Streamlit UI backed by one shared retrieval-and-answer
-  pipeline.
-- A local, persistent Chroma index over approved postmortems in native or
-  converted Markdown.
-- Grounded answers with source citations and an abstention when retrieved
-  evidence is insufficient.
-- Offline automated tests with provider calls mocked.
+Retrieval settings are fixed for Phase 1: the five closest chunks from a cosine
+similarity index; documents are split into 1,000-character chunks with
+200 characters of overlap.
 
-The planned defaults are OpenAI `text-embedding-3-small` embeddings and
-`gpt-6-luna` generation, configurable along with credentials through
-environment variables. Set `OPENAI_API_KEY` for credentials; override the
-models with `OPENAI_EMBEDDING_MODEL` and `OPENAI_GENERATION_MODEL`.
+## Data flow
 
-The shared answer pipeline retrieves the five closest chunks from a cosine
-similarity index. Documents are split into fixed 1,000-character chunks with
-200 characters of overlap. The generation prompt requires answers to use only
-retrieved evidence, cite source numbers, and abstain when evidence is
-insufficient. Returned citations are only the sources the answer cites by
-number; an answer citing no retrieved source is treated as an abstention. These settings are fixed for Phase 1 rather than user-configurable.
+1. `make ingest` reads [`corpus/manifest.json`](corpus/manifest.json), downloads
+   each source (`fetch_url` when set, otherwise `source_url`), converts HTML to
+   Markdown, and caches the text in `data/cache/`.
+2. Chunks are sent to the **embedding provider** (OpenAI) and stored with their
+   source metadata in a persistent local Chroma index (`data/chroma/`).
+3. For a question, the shared pipeline
+   ([`pipeline.answer_question`](src/incident_rag/pipeline.py), used by both the
+   CLI and the UI) embeds the question, retrieves the top chunks, and sends the
+   **question plus the retrieved excerpts** to the **generation provider**.
+4. The prompt requires answers to use only the retrieved evidence, cite source
+   numbers such as `[1]`, and reply `INSUFFICIENT_EVIDENCE` otherwise. The
+   returned citations are only the sources the answer cites; an answer that
+   cites no retrieved source, or contains the abstention token, is treated as
+   an abstention. No calibrated confidence threshold is claimed.
 
-## Data flow and corpus requirements
+Cached source text and the vector index are local only and are never committed
+(`data/cache/` and `data/chroma/` are gitignored).
 
-The planned flow is: approved sources are cached locally as native Markdown or
-converted Markdown for reviewed HTML exceptions, split into chunks, and
-embedded into a local Chroma index. For a question, the pipeline
-retrieves relevant chunks and sends the question plus those excerpts to the
-generation provider. Corpus text is sent to the embedding provider. Answers
-must be grounded in retrieved text and cite their sources.
+## Corpus
 
-The default eligibility rule requires upstream Markdown whose text is explicitly
-covered by a license or reuse policy. The user approved a limited exception for
-reviewed postmortems linked from Dan Luu's list: reuse terms may be unverified,
-and HTML may be converted to Markdown. The list is discovery provenance, not a
-license, and user approval does not establish reuse rights. The target is 20–30
-approved English postmortems; below 20, ingestion stops and reports licensed and
-exception-approved counts separately. Cached source text and the local vector
-index will not be committed.
+[`corpus/manifest.json`](corpus/manifest.json) holds 26 reviewed English
+postmortems from 16 publishers: 6 Markdown postmortems from
+[Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem)
+(Apache-2.0, recorded in the license fields) and 20 HTML pages discovered
+through [Dan Luu's list](https://github.com/danluu/post-mortems), converted to
+Markdown.
 
-Candidates are recorded in [`corpus/manifest.json`](corpus/manifest.json) with
-title, company, canonical source URL, license, license URL, upstream `format`
-(`markdown` or `html`),
-`language` (`en`), `reuse_policy_covers_text`, `retrieved_at` (ISO 8601), and the
-`content_sha256` of the native or converted Markdown. Reviewed exceptions record
-`user_approved_exception: true` and `discovery_url`; unknown license fields are
-null. An archive snapshot is recorded separately as `fetch_url`, not as the
-canonical source URL. Run `make verify-corpus` to list licensed, exception-approved,
-and rejected candidates; it exits non-zero while fewer than 20 are approved.
-Ingestion must call `incident_rag.corpus.require_ingestion_enabled`, which
-raises with those counts when the gate is closed. The manifest contains 26
-reviewed sources from 16 publishers: 6 Apache-2.0 Markdown postmortems from
-[Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem) and 20
-Dan Luu HTML-source exceptions. The licensed subset leaves room for diverse
-examples within the target corpus size; exceptions are not reported as
-license-verified.
+**License is not an eligibility criterion** for this local prototype. Reuse
+terms are recorded when known and are null otherwise; the list's URL is
+provenance, not a license, and nothing here establishes reuse rights for the
+unlicensed entries. Keep the cache and index local.
 
-`make discover-corpus` fetches candidates from Dan Luu's list, visiting incident
-categories round-robin with at most two proposals per company. It processes text
-in memory and writes metadata to `data/corpus-candidates.json`; it does not cache
-source text, approve exceptions, or rewrite the reviewed manifest. Review the
-sources, titles, formats, and provenance before explicitly approving entries in
-the reviewed manifest. Existing proposal files are not overwritten; choose a new
-output path for another run:
+Each entry records `title`, `company`, canonical `source_url`, `license`,
+`license_url`, upstream `format` (`markdown` or `html`), `language` (`en`),
+`reuse_policy_covers_text`, `retrieved_at`, the `content_sha256` of the
+native or converted Markdown, optional `discovery_url`, and `fetch_url` when the
+download location differs from the canonical URL (an archive snapshot or a raw
+GitHub URL). Ingestion is enabled only when at least 20 entries are valid; the
+target is 20–30. If the cached or fetched text no longer matches
+`content_sha256`, ingestion still indexes it and warns; delete that file in
+`data/cache/` to refetch.
+
+`make discover-corpus` visits incident categories round-robin with at most two
+proposals per company, processes text in memory, and writes metadata to
+`data/corpus-candidates.json`. It never edits the reviewed manifest; copy
+entries into it only after reviewing them. Existing proposal files are not
+overwritten:
 
 ```sh
 uv run python -m incident_rag.discover --limit 24 --output data/corpus-candidates-next.json
 ```
 
-Discovery needs network access. Manifest verification and automated tests do not.
-Caching and indexing approved source text remain part of the ingestion task.
+## Manual smoke test
+
+Automated tests mock all provider calls. With `OPENAI_API_KEY` set:
+
+1. `make ingest`, then run it again; the second run should report every
+   document as unchanged.
+2. `make ask QUESTION="<question the corpus answers>"` should print an answer
+   with numbered sources.
+3. `make ask QUESTION="What is the capital of France?"` should print
+   `Abstained: ...`.
+4. `make ui`, ask two unrelated questions, and confirm each answer is
+   independent of the earlier one.
 
 ## Project direction
 
-The repository's project direction and workflow are described in
-[`prompt.md`](prompt.md), with local documentation conventions in
-[`docs/agents/`](docs/agents/).
+The project direction and workflow are described in [`prompt.md`](prompt.md),
+with local documentation conventions in [`docs/agents/`](docs/agents/). Where
+`prompt.md` and the approved spec differ (for example, the license rule), the
+spec is the source of truth.
 
-Implementation is planned in phases: first the MVP, then retrieval evaluation
-and one measured improvement, followed by optional stretch goals. Once
-implemented, the planned commands include `make ingest`, `make ask`,
-`make eval`, `make test`, and `make ui`. Setup instructions and evaluation
-results will be added when those features exist.
+Implementation is planned in phases: first the MVP (this phase), then retrieval
+evaluation with one measured improvement (`make eval`), followed by optional
+stretch goals. Evaluation results will be added when those features exist.

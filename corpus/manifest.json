@@ -10,7 +10,8 @@
       "language": "en",
       "reuse_policy_covers_text": true,
       "retrieved_at": "2026-11-29T17:52:50+00:00",
-      "content_sha256": "7f405f85d707d42b739cf644dc08b0c6b330aab1758457c68a8ac5a4fbe9fd88"
+      "content_sha256": "7f405f85d707d42b739cf644dc08b0c6b330aab1758457c68a8ac5a4fbe9fd88",
+      "fetch_url": "https://raw.githubusercontent.com/Chia-Network/post-mortem/main/2021-10/2021-10-31-DustStorm.md"
     },
     {
       "title": "May 4th 2023 Discord API Abuse",
@@ -22,7 +23,8 @@
       "language": "en",
       "reuse_policy_covers_text": true,
       "retrieved_at": "2026-11-29T17:53:22+00:00",
-      "content_sha256": "b347f7174cde4f10d53076385a7aa02b6aa659fb8e666fc2561f293e730610c5"
+      "content_sha256": "b347f7174cde4f10d53076385a7aa02b6aa659fb8e666fc2561f293e730610c5",
+      "fetch_url": "https://raw.githubusercontent.com/Chia-Network/post-mortem/main/2023-05/2023-05-04-Discord-api-abuse.md"
     },
     {
       "title": "unbound CLVM cost restriction on mempool",
@@ -34,7 +36,8 @@
       "language": "en",
       "reuse_policy_covers_text": true,
       "retrieved_at": "2026-11-29T17:54:24+00:00",
-      "content_sha256": "f801d42c88fd60e21361980f8673d5f00b01a89ed1b1ec31aa7b438d204cdd4b"
+      "content_sha256": "f801d42c88fd60e21361980f8673d5f00b01a89ed1b1ec31aa7b438d204cdd4b",
+      "fetch_url": "https://raw.githubusercontent.com/Chia-Network/post-mortem/main/2023-07/2023-07-21-unbound-CLVM-cost-restriction-on-mempool.md"
     },
     {
       "title": "Unfinished_blocks with different Foliage.",
@@ -46,7 +49,8 @@
       "language": "en",
       "reuse_policy_covers_text": true,
       "retrieved_at": "2026-11-29T17:54:56+00:00",
-      "content_sha256": "c442543cb76865e65a39c41870e9cc8990e09d1f8574803b8ae426a0c904a6d8"
+      "content_sha256": "c442543cb76865e65a39c41870e9cc8990e09d1f8574803b8ae426a0c904a6d8",
+      "fetch_url": "https://raw.githubusercontent.com/Chia-Network/post-mortem/main/2024-03/2024-03-07-unfinished_blocks-different-foliage.md"
     },
     {
       "title": "npm Supply Chain Attacks (September 2025)",
@@ -58,7 +62,8 @@
       "language": "en",
       "reuse_policy_covers_text": true,
       "retrieved_at": "2026-11-29T17:55:28+00:00",
-      "content_sha256": "71e2c5da20a74d5984ad1036f4e80aeffe16988eb7526d092c873ce84f4dab72"
+      "content_sha256": "71e2c5da20a74d5984ad1036f4e80aeffe16988eb7526d092c873ce84f4dab72",
+      "fetch_url": "https://raw.githubusercontent.com/Chia-Network/post-mortem/main/2025-09/2025-09-28-npm-supply-chain-attacks.md"
     },
     {
       "title": "chia blockchain 2.7.1 — security release retrospective",
@@ -70,7 +75,8 @@
       "language": "en",
       "reuse_policy_covers_text": true,
       "retrieved_at": "2026-11-29T17:56:01+00:00",
-      "content_sha256": "25233aae4af16338049f7d0160f60c26271612c3d1c2685952266d7c8ac45a9a"
+      "content_sha256": "25233aae4af16338049f7d0160f60c26271612c3d1c2685952266d7c8ac45a9a",
+      "fetch_url": "https://raw.githubusercontent.com/Chia-Network/post-mortem/main/2026-05/2026-05-19-chia-blockchain-2.7.1-security-release-post-mortem.md"
     },
     {
       "title": "Summary of the Amazon EC2, Amazon EBS, and Amazon RDS Service Event in the EU West Region",
@@ -83,8 +89,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:06:53+00:00",
-      "content_sha256": "374506f7b57905660a7b9e4d523f17a64fe5149937b476cd92ec9d82e93ff4b9",
-      "user_approved_exception": true
+      "content_sha256": "374506f7b57905660a7b9e4d523f17a64fe5149937b476cd92ec9d82e93ff4b9"
     },
     {
       "title": "Summary of the Amazon DynamoDB Service Disruption in the Northern Virginia (US-EAST-1) Region",
@@ -97,8 +102,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:06:54+00:00",
-      "content_sha256": "267658d7b716b01712696e8b30e318d390263f3e7c5983a012996435cd123bd7",
-      "user_approved_exception": true
+      "content_sha256": "267658d7b716b01712696e8b30e318d390263f3e7c5983a012996435cd123bd7"
     },
     {
       "title": "Incident Report: November 8, 2021 - Jobs stuck in a \"not running\" state",
@@ -111,8 +115,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:10+00:00",
-      "content_sha256": "d386bca79d030cdb71d5911412eee2cd438a063712e7edb4f8c74a6d6b3a7628",
-      "user_approved_exception": true
+      "content_sha256": "d386bca79d030cdb71d5911412eee2cd438a063712e7edb4f8c74a6d6b3a7628"
     },
     {
       "title": "How and why the leap second affected Cloudflare DNS",
@@ -126,8 +129,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:18+00:00",
-      "content_sha256": "b5218b95cbe16aa025eafac134b42ef44abac2ad3574650c8b08776818e02db0",
-      "user_approved_exception": true
+      "content_sha256": "b5218b95cbe16aa025eafac134b42ef44abac2ad3574650c8b08776818e02db0"
     },
     {
       "title": "2013–09–17 Outage Postmortem",
@@ -141,8 +143,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:22+00:00",
-      "content_sha256": "18eedd546339d1d121c98c13f480f90d4d4d8e1d9f2fff0ec18a0b5a867c2eaf",
-      "user_approved_exception": true
+      "content_sha256": "18eedd546339d1d121c98c13f480f90d4d4d8e1d9f2fff0ec18a0b5a867c2eaf"
     },
     {
       "title": "Today's Outage Post Mortem",
@@ -156,8 +157,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:24+00:00",
-      "content_sha256": "2187aa7c104953d3aa2e4348b7a537c7c4a91b3df3d7d6d4ef8501286b51ec42",
-      "user_approved_exception": true
+      "content_sha256": "2187aa7c104953d3aa2e4348b7a537c7c4a91b3df3d7d6d4ef8501286b51ec42"
     },
     {
       "title": "LKML: Chris Adams: Re: Bug: Status/Summary of slashdot leap-second crash on new years 2008-2009",
@@ -171,8 +171,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:29+00:00",
-      "content_sha256": "7d3ea3a01ae3c338ec5a2969e94ca7a8f74859d158ff5e70f93a5209f1c7fcc8",
-      "user_approved_exception": true
+      "content_sha256": "7d3ea3a01ae3c338ec5a2969e94ca7a8f74859d158ff5e70f93a5209f1c7fcc8"
     },
     {
       "title": "2020-09-25 Incident: Infrastructure connectivity issue impacting multiple systems | Datadog",
@@ -185,8 +184,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:34+00:00",
-      "content_sha256": "3fe1daabbaca5964f988cdab58feaaf58128c564063af22a931b09a2caf0a2f3",
-      "user_approved_exception": true
+      "content_sha256": "3fe1daabbaca5964f988cdab58feaaf58128c564063af22a931b09a2caf0a2f3"
     },
     {
       "title": "Google postmortem",
@@ -199,8 +197,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:36+00:00",
-      "content_sha256": "8a5b7d0d74d7ead11cdb9c5797adc52b0aca1fa692e11e9ec33689772129a640",
-      "user_approved_exception": true
+      "content_sha256": "8a5b7d0d74d7ead11cdb9c5797adc52b0aca1fa692e11e9ec33689772129a640"
     },
     {
       "title": "Zero-downtime Postgres migrations - the hard parts",
@@ -213,8 +210,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:38+00:00",
-      "content_sha256": "ea24b5da87758a8bb864e2609f9da8aec74bafc1a26c6d97f14e9ced897af927",
-      "user_approved_exception": true
+      "content_sha256": "ea24b5da87758a8bb864e2609f9da8aec74bafc1a26c6d97f14e9ced897af927"
     },
     {
       "title": "LKML: John Stultz: Re: [PATCH 0/2][RFC] Potential fix for leapsecond caused futex issue (v2)",
@@ -228,8 +224,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:42+00:00",
-      "content_sha256": "abd72c68c01cc75b7e405b372d20f1545f4d4b2d44ecd1cb5df7b89b9eb2c46d",
-      "user_approved_exception": true
+      "content_sha256": "abd72c68c01cc75b7e405b372d20f1545f4d4b2d44ecd1cb5df7b89b9eb2c46d"
     },
     {
       "title": "Battling database performance",
@@ -242,8 +237,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:43+00:00",
-      "content_sha256": "ea151e2d4044cde2e5d5ebc39fc21d5d89ed1d23e3b7dc4ce029368446b1bc11",
-      "user_approved_exception": true
+      "content_sha256": "ea151e2d4044cde2e5d5ebc39fc21d5d89ed1d23e3b7dc4ce029368446b1bc11"
     },
     {
       "title": "Post-Incident Review on the Atlassian April 2022 outage",
@@ -256,8 +250,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:46+00:00",
-      "content_sha256": "663747224d47e44fa86059f364e6cf3af2958361d24d5d27ed136f84a4122f3e",
-      "user_approved_exception": true
+      "content_sha256": "663747224d47e44fa86059f364e6cf3af2958361d24d5d27ed136f84a4122f3e"
     },
     {
       "title": "One, Two, Skip a Few...",
@@ -270,8 +263,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:54+00:00",
-      "content_sha256": "07700682d0f5075acf34912cacc05c96226102e454c765bfd0229b38ec9f94af",
-      "user_approved_exception": true
+      "content_sha256": "07700682d0f5075acf34912cacc05c96226102e454c765bfd0229b38ec9f94af"
     },
     {
       "title": "Add-Ons Outage Post-Mortem Result",
@@ -285,8 +277,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:56+00:00",
-      "content_sha256": "2cfaca90929978778ee8dbae0a48d55d36ed5c911a8481642754157b198602ef",
-      "user_approved_exception": true
+      "content_sha256": "2cfaca90929978778ee8dbae0a48d55d36ed5c911a8481642754157b198602ef"
     },
     {
       "title": "Basecamp network attack postmortem – Signal v. Noise",
@@ -299,8 +290,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:56+00:00",
-      "content_sha256": "4c9c3d378441304419ad04d3d258b216b857718d94fe38f02dd1faababacfae8",
-      "user_approved_exception": true
+      "content_sha256": "4c9c3d378441304419ad04d3d258b216b857718d94fe38f02dd1faababacfae8"
     },
     {
       "title": "Turbocharging Solr Index Replication with BitTorrent",
@@ -314,8 +304,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:07:58+00:00",
-      "content_sha256": "e85f75ff94257aaa3b675a4bfce673f9702cba80c31daf9fea7e1005183ec5ab",
-      "user_approved_exception": true
+      "content_sha256": "e85f75ff94257aaa3b675a4bfce673f9702cba80c31daf9fea7e1005183ec5ab"
     },
     {
       "title": "Outage report 7 July 2020",
@@ -328,8 +317,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:08:00+00:00",
-      "content_sha256": "d59fa2f23c549692562ebc8f20c7fb67f5a4a0431438d551d2c30128f0db4ed2",
-      "user_approved_exception": true
+      "content_sha256": "d59fa2f23c549692562ebc8f20c7fb67f5a4a0431438d551d2c30128f0db4ed2"
     },
     {
       "title": "Knightmare: A DevOps Cautionary Tale",
@@ -342,8 +330,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:08:03+00:00",
-      "content_sha256": "e143aaa8d2b0f805cc5b1a25b76706a79426c5f773472e313dbeb7f9225246ce",
-      "user_approved_exception": true
+      "content_sha256": "e143aaa8d2b0f805cc5b1a25b76706a79426c5f773472e313dbeb7f9225246ce"
     },
     {
       "title": "Postmortem on the read-only outage of Basecamp on November 9th, 2018 - Signal v. Noise",
@@ -357,8 +344,7 @@
       "language": "en",
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-11-29T18:08:05+00:00",
-      "content_sha256": "fb41d1ca00934c43d757884d516ec9b00f9dc62127088b5f34f08b14652698d3",
-      "user_approved_exception": true
+      "content_sha256": "fb41d1ca00934c43d757884d516ec9b00f9dc62127088b5f34f08b14652698d3"
     }
   ]
 }

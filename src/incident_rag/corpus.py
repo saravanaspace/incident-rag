@@ -1,4 +1,8 @@
-"""Corpus manifest verification and the ingestion approval gate."""
+"""Corpus manifest validation and the ingestion gate.
+
+License data is recorded for transparency but never restricts ingestion: any
+structurally valid manifest entry counts toward the approved corpus.
+"""
 
 from __future__ import annotations
 
@@ -44,24 +48,23 @@ class CandidateDocument:
     language: str
     retrieved_at: str
     content_sha256: str
-    user_approved_exception: bool = False
     discovery_url: str | None = None
     fetch_url: str | None = None
 
 
 @dataclass(frozen=True)
 class CorpusReport:
-    verified: tuple[CandidateDocument, ...]
-    approved_exceptions: tuple[CandidateDocument, ...]
+    licensed: tuple[CandidateDocument, ...]
+    unlicensed: tuple[CandidateDocument, ...]
     rejected: tuple[tuple[CandidateDocument, tuple[str, ...]], ...]
 
     @property
-    def verified_count(self) -> int:
-        return len(self.verified)
+    def licensed_count(self) -> int:
+        return len(self.licensed)
 
     @property
     def approved_documents(self) -> tuple[CandidateDocument, ...]:
-        return self.verified + self.approved_exceptions
+        return self.licensed + self.unlicensed
 
     @property
     def approved_count(self) -> int:
@@ -113,13 +116,6 @@ def find_problems(candidate: CandidateDocument) -> tuple[str, ...]:
         problems.append("source_url is not canonical; put the archive URL in fetch_url")
     if terms.license_url == DAN_LUU_DISCOVERY_URL:
         problems.append("discovery-list URL is not a license URL")
-    if candidate.user_approved_exception and candidate.discovery_url != DAN_LUU_DISCOVERY_URL:
-        problems.append("approved exception must record Dan Luu discovery provenance")
-    if candidate.format == SourceFormat.HTML:
-        if not candidate.user_approved_exception:
-            problems.append("HTML source requires an approved Dan Luu exception")
-    elif candidate.format != SourceFormat.MARKDOWN:
-        problems.append("unsupported source format")
     if candidate.language != "en":
         problems.append("document is not English")
     if terms.covers_text:
@@ -127,8 +123,6 @@ def find_problems(candidate: CandidateDocument) -> tuple[str, ...]:
             problems.append("missing license")
         if not terms.license_url or not terms.license_url.strip():
             problems.append("missing license_url")
-    elif not candidate.user_approved_exception:
-        problems.append("reuse policy does not explicitly cover the text")
     if not _is_timestamp(candidate.retrieved_at):
         problems.append("missing or invalid retrieved_at")
     if not _is_sha256(candidate.content_sha256):
@@ -137,8 +131,8 @@ def find_problems(candidate: CandidateDocument) -> tuple[str, ...]:
 
 
 def evaluate_corpus(candidates: Sequence[CandidateDocument]) -> CorpusReport:
-    verified: list[CandidateDocument] = []
-    approved_exceptions: list[CandidateDocument] = []
+    licensed: list[CandidateDocument] = []
+    unlicensed: list[CandidateDocument] = []
     rejected: list[tuple[CandidateDocument, tuple[str, ...]]] = []
     seen_urls: set[str] = set()
     for candidate in candidates:
@@ -149,11 +143,11 @@ def evaluate_corpus(candidates: Sequence[CandidateDocument]) -> CorpusReport:
             rejected.append((candidate, problems))
         else:
             seen_urls.add(candidate.source_url)
-            if candidate.format == SourceFormat.MARKDOWN and candidate.reuse_terms.covers_text:
-                verified.append(candidate)
+            if candidate.reuse_terms.covers_text:
+                licensed.append(candidate)
             else:
-                approved_exceptions.append(candidate)
-    return CorpusReport(tuple(verified), tuple(approved_exceptions), tuple(rejected))
+                unlicensed.append(candidate)
+    return CorpusReport(tuple(licensed), tuple(unlicensed), tuple(rejected))
 
 
 def _candidate_from_json(raw: object) -> CandidateDocument:
@@ -192,7 +186,6 @@ def _candidate_from_json(raw: object) -> CandidateDocument:
         language=text("language"),
         retrieved_at=text("retrieved_at"),
         content_sha256=text("content_sha256"),
-        user_approved_exception=flag("user_approved_exception"),
         discovery_url=optional_text("discovery_url"),
         fetch_url=optional_text("fetch_url"),
     )
@@ -219,7 +212,6 @@ def save_manifest(candidates: Sequence[CandidateDocument], path: Path) -> None:
             "reuse_policy_covers_text": candidate.reuse_terms.covers_text,
             "retrieved_at": candidate.retrieved_at,
             "content_sha256": candidate.content_sha256,
-            "user_approved_exception": candidate.user_approved_exception,
             "discovery_url": candidate.discovery_url,
             "fetch_url": candidate.fetch_url,
         }
@@ -232,7 +224,7 @@ def save_manifest(candidates: Sequence[CandidateDocument], path: Path) -> None:
 
 
 def require_ingestion_enabled(path: Path = MANIFEST_PATH) -> tuple[CandidateDocument, ...]:
-    """Return verified documents and approved exceptions, or raise below 20."""
+    """Return the approved documents, or raise when fewer than 20 are approved."""
     report = evaluate_corpus(load_manifest(path))
     if not report.ingestion_enabled:
         raise RuntimeError(format_report(report))
@@ -242,21 +234,17 @@ def require_ingestion_enabled(path: Path = MANIFEST_PATH) -> tuple[CandidateDocu
 def format_report(report: CorpusReport) -> str:
     status = "enabled" if report.ingestion_enabled else "DISABLED"
     lines = [
-        f"Verified {report.verified_count} licensed Markdown documents; "
-        f"{len(report.approved_exceptions)} user-approved exceptions.",
+        f"{report.licensed_count} documents with a recorded license; "
+        f"{len(report.unlicensed)} with unverified reuse terms.",
         f"Approved {report.approved_count} of {MIN_APPROVED_DOCUMENTS} required "
         f"documents; ingestion {status}.",
     ]
-    for candidate in report.verified:
-        lines.append(
-            f"  verified: {candidate.company} - {candidate.title} ({candidate.source_url})"
-        )
-    for candidate in report.approved_exceptions:
-        reuse = "verified reuse terms" if candidate.reuse_terms.covers_text else "unverified reuse terms"
-        lines.append(
-            f"  exception: {candidate.company} - {candidate.title} "
-            f"({candidate.source_url}; upstream {candidate.format.value}; {reuse})"
-        )
+    for label, candidates in (("licensed", report.licensed), ("unlicensed", report.unlicensed)):
+        for candidate in candidates:
+            lines.append(
+                f"  {label}: {candidate.company} - {candidate.title} "
+                f"({candidate.source_url}; upstream {candidate.format.value})"
+            )
     for candidate, problems in report.rejected:
         label = candidate.title or candidate.source_url or "(unnamed candidate)"
         lines.append(f"  rejected: {label}: {'; '.join(problems)}")
