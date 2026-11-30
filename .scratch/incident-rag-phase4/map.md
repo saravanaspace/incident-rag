@@ -20,3 +20,4 @@ Spec: [spec.md](./spec.md). Docs-only phase on branch `phase4/docs`. Build 01 to
 ## Resolved
 
 - [01: Add README consistency checks](./issues/01-readme-consistency-checks.md): `tests/test_readme.py` (README checks and helper self-tests); the README checks stay red until 02 to 04 land.
+- [02: Restructure the README and add the architecture diagram](./issues/02-restructure-readme-and-architecture-diagram.md): `README.md` (section order, Mermaid architecture diagram, stubs for 03/04/05) and `tests/test_readme.py` (sections, links, make targets, env vars and diagram checks now pass; the figure check stays red until 03).
