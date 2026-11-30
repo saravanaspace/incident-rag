@@ -1,6 +1,6 @@
 # Incident RAG Phase 4: README write-up
 
-**Status:** Approved 2026-11-30 (review fixes applied). Implementation not started.
+**Status:** Implemented on branch `phase4/readme` (final pass on `phase4/t06`), pending user review and approval; nothing is merged to `main`. Acceptance report: [phase4-acceptance.md](../../docs/evidence/phase4-acceptance.md) (AC-2, AC-3 and AC-5 to AC-8 need the user's review; the with-key cold read was done in issue 07).
 **Triage:** ready-for-agent
 **Scope:** Phase 4 only (docs). Builds on the approved [Phase 1](../incident-rag-phase1/spec.md) and [Phase 2](../incident-rag-phase2/spec.md) specs, whose behaviour is unchanged. Phase 3 (incremental indexing, PII handling, access controls) was optional and was never specified or built; this phase documents it as not done.
 

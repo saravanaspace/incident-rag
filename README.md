@@ -1,38 +1,76 @@
 # Incident RAG
 
-A starter-friendly retrieval-augmented generation (RAG) app for exploring
-public incident postmortems. It is a local prototype. The approved Phase 1
-specification and acceptance criteria are in
-[`.scratch/incident-rag-phase1/spec.md`](.scratch/incident-rag-phase1/spec.md).
+Incident RAG is a local retrieval-augmented generation (RAG) app that answers
+questions about public incident postmortems. It retrieves the most relevant
+passages from a small reviewed corpus and asks a language model to answer using
+only those passages, citing its sources or abstaining when the evidence is not
+there. It is a local prototype, not a hosted service.
+
+Example question: *How did the leap second affect Cloudflare's DNS?* The answer
+cites the Cloudflare postmortem by number; a question the corpus cannot answer,
+such as *What is the capital of France?*, gets an abstention instead.
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Commands](#commands)
+- [Configuration](#configuration)
+- [Architecture](#architecture)
+- [Screenshots](#screenshots)
+- [Evaluation results](#evaluation-results)
+- [What failed](#what-failed)
+- [Tradeoffs](#tradeoffs)
+- [Scaling further](#scaling-further)
+- [Corpus and licensing](#corpus-and-licensing)
+- [Manual smoke test](#manual-smoke-test)
+- [Project status and further reading](#project-status-and-further-reading)
 
 ## Quick start
 
-The project targets Python 3.11 and uses [uv](https://docs.astral.sh/uv/):
+Prerequisites:
+
+- git, `make` and [uv](https://docs.astral.sh/uv/). The project pins Python 3.11
+  (`>=3.11,<3.12`); `uv sync` uses a matching interpreter or downloads one.
+- A [Groq API key](https://console.groq.com/keys), needed only to ask questions
+  (`make ask`, `make ui`) and for a full `make eval`.
+
+From a fresh clone to a first answer:
 
 ```sh
 uv sync --group dev
-cp .env.example .env            # then put your Groq API key in .env (gitignored)
-make ingest                      # fetch, cache, chunk, embed and index the corpus
-make ask QUESTION="How did Cloudflare's leap second incident happen?"
-make ask QUESTION="..." ARGS="--retrieval-mode vector"   # hybrid (BM25 + vector) is the default
+make test                        # offline: pytest + strict mypy; no API key, no provider calls
+cp .env.example .env             # then put your Groq key in OPENAI_API_KEY in .env (gitignored)
+make ingest                      # fetch, cache, chunk, embed and index the corpus; no API key
+make ask QUESTION="How did the leap second affect Cloudflare's DNS?"
 make ui                          # Streamlit page with answer, sources, retrieved chunks
-make test                        # offline: pytest + strict mypy
-make hooks                       # once per clone: run `make test` before every push
 ```
 
-`make test` needs no API credentials and makes no network requests.
-`make verify-corpus` validates the manifest and prints the corpus counts.
+`make test` and `make ingest` need no API key. The first `make ingest` needs
+network access to download the sources and, once, the embedding model (about three
+minutes in total). A warning that one source's text "no longer matches the manifest
+content_sha256" is expected: the page changed upstream, it is still indexed, and the
+[corpus notes](#corpus-and-licensing) explain how to refetch it. Put the
+key only in `.env`, which is gitignored; never commit it. `make` loads `.env`
+automatically. Run `make hooks` once per clone to run `make test` before every push.
 
-| Command | What it does |
-| --- | --- |
-| `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without re-embedding, changed sources are replaced, and sources removed from the manifest are deleted. |
-| `make ask QUESTION="..." [ARGS=...]` | Answers one question and prints the answer and numbered sources, then latency (retrieval and generation separately) and an estimated cost. An abstention prints `Abstained: ...` with the same latency and cost line. `ARGS="--retrieval-mode vector"` selects the retrieval mode (default `hybrid`, or `RETRIEVAL_MODE`). Errors (no index, no credentials) print `error: ...` and exit 1. |
-| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. A "Retrieval mode" selector (default `hybrid`, or `RETRIEVAL_MODE`) switches between vector and hybrid retrieval. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores (see [Retrieval modes](#retrieval-modes)). The "Eval results" tab shows the latest `make eval` record: one table with a column per retrieval mode (retrieval metrics with question counts, answer-level metrics, and judge scores labelled "approximate" with their denominators and judge cost) and a per-question table with misses marked. The generation and vector-store clients are reused across questions. |
-| `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless 20–30 entries are valid. |
-| `make discover-corpus` | Proposes new candidates from Dan Luu's list (needs network). |
-| `make eval` | Validates the eval set, then runs **both retrieval modes** (`vector`, `hybrid`) over the same questions and prints them side by side: retrieval metrics (hit rate, MRR), then every question through the answer function one call at a time within the rate limits (abstention rate, false-abstention rate, latency, cost, failed calls) and the approximate judge scores. If both modes retrieve identical chunks in the same order for a question, its answer and judgement are reused (and count in both modes' cost and token totals). Writes `data/eval-latest.json` (a `modes` section per mode); exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation and judging for both modes (no API key needed); `ARGS=--fresh` discards saved progress and starts over; `ARGS="--modes vector"` runs one mode; `ARGS=--validate-only` only validates. The committed records are listed under [Evaluation results](#evaluation-results). |
+## Commands
+
+The last column says what a command needs beyond a checkout. "Key" is the Groq API key.
+
+| Command | What it does | Needs |
+| --- | --- | --- |
+| `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without re-embedding, changed sources are replaced, and sources removed from the manifest are deleted. | Network on first run (sources, embedding model); no key |
+| `make ask QUESTION="..." [ARGS=...]` | Answers one question and prints the answer and numbered sources, then latency (retrieval and generation separately) and an estimated cost. An abstention prints `Abstained: ...` with the same latency and cost line. `ARGS="--retrieval-mode vector"` selects the retrieval mode (default `hybrid`, or `RETRIEVAL_MODE`). Errors (no index, no credentials) print `error: ...` and exit 1. | Key and network; an ingested index |
+| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. A "Retrieval mode" selector (default `hybrid`, or `RETRIEVAL_MODE`) switches between vector and hybrid retrieval. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores (see [Retrieval modes](#retrieval-modes)). The "Eval results" tab shows the latest `make eval` record: one table with a column per retrieval mode (retrieval metrics with question counts, answer-level metrics, and judge scores labelled "approximate" with their denominators and judge cost) and a per-question table with misses marked. The generation and vector-store clients are reused across questions. | Key and network to ask; an ingested index |
+| `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless 20–30 entries are valid. | Nothing (offline) |
+| `make discover-corpus` | Proposes new candidates from Dan Luu's list. | Network |
+| `make eval` | Validates the eval set, then runs **both retrieval modes** (`vector`, `hybrid`) over the same questions and prints them side by side: retrieval metrics (hit rate, MRR), then every question through the answer function one call at a time within the rate limits (abstention rate, false-abstention rate, latency, cost, failed calls) and the approximate judge scores. If both modes retrieve identical chunks in the same order for a question, its answer and judgement are reused (and count in both modes' cost and token totals). Writes `data/eval-latest.json` (a `modes` section per mode); exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation and judging for both modes (no API key needed); `ARGS=--fresh` discards saved progress and starts over; `ARGS="--modes vector"` runs one mode; `ARGS=--validate-only` only validates. The committed records are listed under [Evaluation results](#evaluation-results). | Key and network for the full run; none with `--retrieval-only` or `--validate-only`; an ingested index except for `--validate-only` |
+| `make test` | Runs pytest and strict mypy. Provider calls are mocked. | Nothing (offline) |
+| `make hooks` | Makes git run `make test` before every push (once per clone). | Nothing |
 
 ## Configuration
+
+Set variables in `.env` (copy [`.env.example`](.env.example)) or in the environment.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
@@ -60,8 +98,8 @@ Shared answers retain judgement reuse after an interrupted eval resumes. Saved
 answers must match before a judgement is shared across modes; independently
 generated answers are judged separately.
 
-`make` loads `.env` automatically. Embeddings run locally (the model is
-downloaded once on first use), so `ingest` needs no API key.
+Embeddings run locally (the model is downloaded once on first use), so `ingest`
+needs no API key.
 
 The index records the embedding model it was built with. If you change
 `EMBEDDING_MODEL`, querying fails with a message telling you to delete
@@ -70,6 +108,91 @@ The index records the embedding model it was built with. If you change
 Chunking and top-k are fixed: five chunks are returned; documents are split
 into 1,000-character chunks with 200 characters of overlap. The retrieval mode
 is the only swappable setting.
+
+Cost is an estimate from the provider-reported token usage and the prices above,
+not billing. The defaults are Groq's list price for `openai/gpt-oss-120b`
+(verified 2026-11-30 at console.groq.com/docs/model/openai/gpt-oss-120b). With
+any other model the defaults do not apply: set both prices or the cost shows
+"unavailable". An abstention that skipped generation costs $0.
+
+## Architecture
+
+The diagram shows two flows and one boundary. Everything inside the "Local"
+box stays on your machine: the corpus text, the embeddings and the index. The
+question and the retrieved excerpts go to the generation provider (and source
+pages are downloaded, never uploaded, during ingest). `make eval` also sends
+data out in its judge pass: for each non-abstained answer, the judge model (a
+call to the same provider, see `JUDGE_MODEL`) receives the question, the
+model's answer, the expected source URLs from the eval set and the retrieved
+excerpts. With `ARGS=--retrieval-only` the eval sends nothing. The CLI, the UI
+and the eval are three callers of the same shared pipeline, so eval numbers
+describe the code the app runs.
+
+```mermaid
+flowchart TB
+  subgraph callers["Three callers"]
+    CLI["CLI<br/>make ask"]
+    UI["UI<br/>make ui"]
+    EVAL["Eval<br/>make eval"]
+  end
+
+  subgraph local["Local: nothing here leaves your machine"]
+    subgraph ingestFlow["Offline ingest flow: make ingest"]
+      MANIFEST["Manifest<br/>corpus/manifest.json"] --> FETCH["Fetch and convert<br/>HTML to Markdown"]
+      FETCH --> CACHE["Source cache<br/>data/cache/"]
+      CACHE --> CHUNK["Chunks<br/>1,000 chars, 200 overlap"]
+      CHUNK --> EMBED["Local embedding<br/>fastembed"]
+      EMBED --> INDEX[("Index<br/>data/chroma/")]
+    end
+
+    subgraph questionFlow["Per-question flow"]
+      PIPE["Shared pipeline<br/>answer_question"] --> QEMBED["Embed the question<br/>locally"]
+      QEMBED --> RETRIEVE["Retrieve top 5 chunks<br/>in the chosen retrieval mode:<br/>vector or hybrid"]
+      RESULT["Answer with Citations<br/>or Abstention"]
+    end
+  end
+
+  subgraph remote["Remote: where data leaves your machine"]
+    SOURCES["Publisher sites<br/>download only"]
+    GENERATE["Generation provider<br/>Groq by default<br/>also called by the eval judge"]
+  end
+
+  CLI --> PIPE
+  UI --> PIPE
+  EVAL --> PIPE
+  SOURCES -->|"postmortem pages"| FETCH
+  INDEX -->|"chunks"| RETRIEVE
+  RETRIEVE -->|"question and retrieved excerpts only"| GENERATE
+  GENERATE -->|"answer text"| RESULT
+  RESULT -->|"returned to the caller"| PIPE
+```
+
+### Data flow
+
+1. **Ingest.** `make ingest` reads [`corpus/manifest.json`](corpus/manifest.json), downloads
+   each source (`fetch_url` when set, otherwise `source_url`), converts HTML to
+   Markdown, and caches the text in `data/cache/`.
+2. **Index.** Postmortems are split into chunks, which are embedded **locally**
+   (fastembed; corpus text never leaves the machine) and stored with their
+   source metadata in the persistent local Chroma index (`data/chroma/`).
+3. **Retrieve.** For a question, the shared pipeline
+   ([`pipeline.answer_question`](src/incident_rag/pipeline.py), called by the
+   CLI and the UI; the eval runs the same retrieval and answer functions) embeds the question locally and
+   retrieves the top five chunks in the chosen retrieval mode, `vector` or
+   `hybrid` (see [Retrieval modes](#retrieval-modes)).
+4. **Generate.** It sends the **question plus the retrieved excerpts** to the
+   **generation provider** (Groq by default). The prompt requires answers to use
+   only the retrieved evidence, cite source numbers such as `[1]`, and reply
+   `INSUFFICIENT_EVIDENCE` otherwise. The eval's judge pass is a second remote
+   call per non-abstained answer (question, answer, expected source URLs and
+   retrieved excerpts); retrieval-only eval makes no remote call.
+5. **Cite or abstain.** The returned citations are only the sources the answer
+   cites; an answer that cites no retrieved source, or contains the abstention
+   token, is treated as an abstention. No calibrated confidence threshold is
+   claimed.
+
+Cached source text and the vector index are local only and are never committed
+(`data/cache/` and `data/chroma/` are gitignored).
 
 ### Retrieval modes
 
@@ -93,60 +216,160 @@ follow first retrieval and are shared by the prompt, CLI and UI.
 comparison without lowering hit rate or MRR ([ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md)).
 Set `RETRIEVAL_MODE=vector` or pass `--retrieval-mode vector` for vector only.
 
-### Evaluation results
+## Screenshots
 
-All results rest on the 35-question eval set (`eval/eval_set.json`, sha256
-`e0525d2e…`; 25 answerable: 15 factual and 10 cross-document, plus 10
-unanswerable). That is a small sample.
+![Ask tab answering an RRDNS leap-second question in hybrid mode, with a numbered source, latency and estimated cost, and the Retrieved chunks panel showing a fused rank score](docs/evidence/phase4-ask-answer.png)
 
-- **Baseline** (`eval/baselines/vector-baseline.json`): complete vector-only,
-  answer-level and judge run. Hit rate 0.96, MRR 0.93; cross-document 0.90 / 0.83;
-  9 of 10 unanswerable questions abstained, 3 of 25 answerable ones abstained falsely.
-- **Comparison** (`eval/baselines/comparison-retrieval-only.json`): complete
-  retrieval-only, both modes, same set. Hit rate 0.960 → 1.000 (vector → hybrid);
-  MRR 0.933 → 0.933 (hybrid varies by about ±0.02 between runs because Chroma's
-  approximate vector candidates differ per process); cross-document hit rate
-  0.90 → 1.00, source coverage 0.717 → 0.833.
+_A grounded answer with a numbered source, latency, estimated cost and the expanded Retrieved chunks panel (hybrid mode, "Fused rank score"), with the retrieval mode selector above; captured 2026-11-30._
 
-A complete two-mode answer-level and judge run was not finished (free-tier daily
-token budget), so hybrid's effect on answers is not yet measured. Judge scores
-are approximate and never decide the default. See
-[`docs/evidence/phase2-acceptance.md`](docs/evidence/phase2-acceptance.md).
+![Ask tab showing an off-topic question answered with the cautious abstention wording, plus latency and estimated cost](docs/evidence/phase4-ask-abstention.png)
 
-## Data flow
+_An off-topic question abstains in the cautious wording and still reports latency and estimated cost; captured 2026-11-30._
 
-1. `make ingest` reads [`corpus/manifest.json`](corpus/manifest.json), downloads
-   each source (`fetch_url` when set, otherwise `source_url`), converts HTML to
-   Markdown, and caches the text in `data/cache/`.
-2. Chunks are embedded **locally** (fastembed; corpus text never leaves the
-   machine) and stored with their
-   source metadata in a persistent local Chroma index (`data/chroma/`).
-3. For a question, the shared pipeline
-   ([`pipeline.answer_question`](src/incident_rag/pipeline.py), used by both the
-   CLI and the UI) embeds the question locally, retrieves the top chunks, and sends the
-   **question plus the retrieved excerpts** to the **generation provider** (Groq by default).
-4. The prompt requires answers to use only the retrieved evidence, cite source
-   numbers such as `[1]`, and reply `INSUFFICIENT_EVIDENCE` otherwise. The
-   returned citations are only the sources the answer cites; an answer that
-   cites no retrieved source, or contains the abstention token, is treated as
-   an abstention. No calibrated confidence threshold is claimed.
+![Eval results tab with the vector and hybrid retrieval metrics side by side and a per-question table](docs/evidence/phase4-eval-results.png)
 
-Cached source text and the vector index are local only and are never committed
-(`data/cache/` and `data/chroma/` are gitignored).
+_The Eval results tab showing the retrieval-only comparison of vector and hybrid modes over the 35-question eval set; captured 2026-11-30. It shows a local run, so its hybrid MRR (0.953) differs from the committed record (0.933) by the run-to-run variance described under [What was and was not measured](#what-was-and-was-not-measured). The 0.953 is from that local run only; it is not in a committed record, and the screenshot has no answer-level or judge rows because it was retrieval-only._
 
-## Corpus
+## Evaluation results
+
+Every figure below is copied from a committed record, never from the git-ignored latest-results file, and a test (`tests/test_readme.py`) fails if a marked figure drifts from its record. Both records ran on the same [eval set](eval/eval_set.json): 35 <!-- fig:baseline eval_set.size --> questions, of which 15 <!-- fig:baseline metrics.category_counts.factual --> are factual, 10 <!-- fig:baseline metrics.category_counts.cross-document --> cross-document and 10 <!-- fig:baseline metrics.unanswerable --> unanswerable (so 25 <!-- fig:baseline metrics.answerable --> are answerable), SHA-256 prefix `e0525d2e`. The index holds 503 <!-- fig:baseline index.chunks --> chunks with the settings in the record (top-k 5).
+
+**This is a small sample.** One question is worth 4 points of hit rate (1 in 25) and 10 points of cross-document hit rate (1 in 10). Read differences of one or two questions as suggestive, not established.
+
+### Vector baseline
+
+Source: [`eval/baselines/vector-baseline.json`](eval/baselines/vector-baseline.json), a complete answer-level run of `vector` retrieval (generation `openai/gpt-oss-120b`). Two decimals; cost in USD to four decimals; latency in seconds to two. Rounding is half-up on the record's decimal value, not Python's `round`.
+
+Retrieval ([Hit rate and MRR](GLOSSARY.md), answerable questions only):
+
+| Measure | Overall | Factual | Cross-document |
+| --- | --- | --- | --- |
+| Hit rate | 0.96 <!-- fig:baseline metrics.overall.hit_rate --> | 1.00 <!-- fig:baseline metrics.factual.hit_rate --> | 0.90 <!-- fig:baseline metrics.cross-document.hit_rate --> |
+| MRR | 0.93 <!-- fig:baseline metrics.overall.mrr --> | 1.00 <!-- fig:baseline metrics.factual.mrr --> | 0.83 <!-- fig:baseline metrics.cross-document.mrr --> |
+| Source coverage (share of expected sources retrieved) | not recorded | not recorded | 0.72 <!-- fig:baseline metrics.cross-document.source_coverage --> |
+
+Answers (every question passed through the answer function once):
+
+| Measure | Value |
+| --- | --- |
+| Abstention rate on unanswerable questions (higher is better) | 0.90 <!-- fig:baseline answers.metrics.unanswerable.abstention_rate -->: 9 <!-- fig:baseline answers.metrics.unanswerable.abstained --> of 10 <!-- fig:baseline answers.metrics.unanswerable.count --> |
+| False-abstention rate on answerable questions (lower is better) | 0.12 <!-- fig:baseline answers.metrics.answerable.false_abstention_rate -->: 3 <!-- fig:baseline answers.metrics.answerable.abstained --> of 25 <!-- fig:baseline answers.metrics.answerable.count --> |
+| Mean latency per answer | 1.21 <!-- fig:baseline answers.metrics.latency_seconds.mean -->s (maximum 2.23 <!-- fig:baseline answers.metrics.latency_seconds.max -->s) |
+| Estimated generation cost, all 35 questions | $0.0139 <!-- fig:baseline answers.metrics.cost_usd.total --> |
+| Failed calls | 0 <!-- fig:baseline answers.metrics.failed --> |
+
+Abstention is the explicit "insufficient evidence" outcome; a false abstention is an abstention on a question the corpus can answer.
+
+Judge scores (**approximate**: `openai/gpt-oss-20b` grades each non-abstained answer from 0 to 2, so treat them as a rough signal, not a measurement) are reported separately from the answer figures above:
+
+| Judge measure | Value |
+| --- | --- |
+| Answers judged | 23 <!-- fig:baseline judge.metrics.judged --> |
+| Mean correctness (0 to 2) | 1.57 <!-- fig:baseline judge.metrics.correctness_mean --> |
+| Mean faithfulness (0 to 2) | 1.70 <!-- fig:baseline judge.metrics.faithfulness_mean --> |
+| Estimated judge cost, billed on top of generation | $0.0052 <!-- fig:baseline judge.metrics.cost_usd.total --> |
+
+### Vector versus hybrid
+
+Source: [`eval/baselines/comparison-retrieval-only.json`](eval/baselines/comparison-retrieval-only.json), a complete **retrieval-only** run of both [retrieval modes](#retrieval-modes) (`ARGS=--retrieval-only`) on the same eval set and index. Three decimals, rounded half-up on the record's decimal value, so `0.9333…` is shown as `0.933`.
+
+| Measure | `vector` | `hybrid` |
+| --- | --- | --- |
+| Hit rate | 0.960 <!-- fig:comparison modes.vector.metrics.overall.hit_rate --> | 1.000 <!-- fig:comparison modes.hybrid.metrics.overall.hit_rate --> |
+| MRR | 0.933 <!-- fig:comparison modes.vector.metrics.overall.mrr --> | 0.933 <!-- fig:comparison modes.hybrid.metrics.overall.mrr --> |
+| Cross-document hit rate | 0.900 <!-- fig:comparison modes.vector.metrics.cross-document.hit_rate --> | 1.000 <!-- fig:comparison modes.hybrid.metrics.cross-document.hit_rate --> |
+| Cross-document source coverage | 0.717 <!-- fig:comparison modes.vector.metrics.cross-document.source_coverage --> | 0.833 <!-- fig:comparison modes.hybrid.metrics.cross-document.source_coverage --> |
+
+### What was and was not measured
+
+- **Retrieval only.** The comparison covers retrieval metrics; no answers were generated or judged for `hybrid`. Hybrid search's effect on answers, abstention, latency, cost and judge scores is **unmeasured**; only the vector baseline has answer-level and judge numbers.
+- **Hybrid MRR varies by about 0.02 between runs.** The committed record shows 0.933 <!-- fig:comparison modes.hybrid.metrics.overall.mrr -->; a separate local run gave 0.953, which is not a committed record and has no file to check it against. Hit rate 1.000 held in every run, so [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md) made `hybrid` the default on hit rate, not MRR.
+- **One question carries the gain.** The single vector miss (x10) accounts for the whole hit-rate difference.
+- **The gap is still open.** A complete two-mode answer-level and judge run is [Phase 2 ticket 11](.scratch/incident-rag-phase2/issues/11-complete-two-mode-api-eval.md), which stays open because it needs a real API-backed run on free-tier budget that has not been done. Until then the default rests on the retrieval-only evidence in [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md) and the [Phase 2 acceptance report](docs/evidence/phase2-acceptance.md) records the related criteria as partial. If hybrid answers turn out worse, that ADR is to be revisited.
+
+## What failed
+
+Real problems from this project's history, each with what was done and what
+remains.
+
+- **Free-tier token limits stopped the complete two-mode eval.** Each answer
+  call carries five chunks, so the free tier's tokens-per-minute and daily
+  limits, not request counts, were the binding constraint. Done: `make eval`
+  paces calls, stops cleanly at a daily token budget, resumes saved progress and
+  reuses answers for identical retrievals. Remains: the answer-level and judge
+  run for both modes was never finished, so the default mode was chosen on
+  retrieval-only results and its answer-level effect is unverified.
+  Evidence: [Phase 2 acceptance report](docs/evidence/phase2-acceptance.md),
+  [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md) and
+  [open ticket 11](.scratch/incident-rag-phase2/issues/11-complete-two-mode-api-eval.md).
+- **Chroma's approximate candidates made hybrid MRR vary between processes.**
+  Vector candidates beyond roughly the top six differ per process for the same
+  query, so hybrid MRR moves by about ±0.02 between runs. Done: the default was
+  decided on hit rate, which held in every run, and the variance is documented.
+  Remains: it is not pinned down, so small MRR differences should not be read as
+  real. Evidence: [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md).
+- **The model emitted citation markers that were not `[n]`.** It wrote forms
+  like `【1†…】`, which the parser did not read, so valid answers counted as
+  abstentions and the first baseline attempt was discarded. Done: the parser
+  accepts that form and the prompt requires plain square brackets. Remains: any
+  other marker style is read as "cites nothing" and becomes an abstention.
+  Evidence: [vector baseline ticket](.scratch/incident-rag-phase2/issues/07-run-and-commit-vector-only-baseline.md).
+- **False abstentions on answerable questions.** In the vector baseline a few
+  answerable questions (f07, f14 and x02) got an abstention. Remains: the
+  repository records no per-question diagnosis and chunking and top-k were not
+  tuned. Hybrid's effect on false abstentions was never measured, because that
+  needs the unfinished answer-level run. Evidence: [vector baseline record](eval/baselines/vector-baseline.json).
+- **Unanswerable questions still retrieve plausible chunks.** Retrieval always
+  returns the top five chunks, so an out-of-corpus question gets nearby
+  postmortems. Abstention relies on the prompt and the citation check. Most
+  unanswerable questions abstained, but one (u01) was answered, which counts as
+  incorrect. Remains: there is no relevance cutoff or calibrated threshold.
+  Evidence: [vector baseline ticket](.scratch/incident-rag-phase2/issues/07-run-and-commit-vector-only-baseline.md)
+  and [record](eval/baselines/vector-baseline.json).
+
+## Tradeoffs
+
+| Choice | Gained | Given up | Where decided |
+| --- | --- | --- | --- |
+| Local embeddings (fastembed `bge-small-en-v1.5`) over a hosted embedding API | No key or cost for ingest; corpus text never leaves the machine | A one-time model download; no comparison with a hosted model; changing the model means deleting the index and re-ingesting | [ADR 0002](docs/adr/0002-local-embeddings-and-groq-generation.md) |
+| Groq free tier (`openai/gpt-oss-120b`) over a paid model | Nothing to pay; an OpenAI-compatible endpoint, with model and URL overridable | Tight token limits that stretch a full eval over days and left it unfinished; no paid model was compared | [ADR 0002](docs/adr/0002-local-embeddings-and-groq-generation.md), [acceptance report](docs/evidence/phase2-acceptance.md) |
+| Fixed chunking (1,000 characters, 200 overlap) and top five over tuning | One documented setting, so eval numbers describe one configuration | Any gain from other sizes or a different top-k; retrieval mode is the only setting that varies | [Phase 1 spec](.scratch/incident-rag-phase1/spec.md) |
+| BM25 built in memory over a search service | No new dependency, store or re-ingestion; built from the stored chunks | Rebuilt per process and only simple lowercase word splitting; fine for 26 documents, not for a large corpus | [Hybrid ticket](.scratch/incident-rag-phase2/issues/08-hybrid-retrieval-and-two-mode-eval.md) |
+| Local Chroma index over a managed vector store | Nothing to host; the index stays on the machine, as [ADR 0001](docs/adr/0001-drop-license-eligibility-for-local-prototype.md) requires | Sharing, concurrent use and access control; approximate candidates that vary between processes | [Phase 1 spec](.scratch/incident-rag-phase1/spec.md) |
+| Abstention by prompt and citation over a calibrated threshold | No labelled calibration data needed; abstains on `INSUFFICIENT_EVIDENCE` or when nothing is cited | A confidence score; some false abstentions and one answered unanswerable question | [Phase 1 spec](.scratch/incident-rag-phase1/spec.md), [baseline ticket](.scratch/incident-rag-phase2/issues/07-run-and-commit-vector-only-baseline.md) |
+
+## Scaling further
+
+**None of this is built.** It is a sketch of the path beyond a local prototype,
+not a roadmap or a commitment. The Phase 3 stretch goals (incremental indexing,
+PII handling, access controls and an audit log) were not attempted; they are the
+natural next steps (see [Project status](#project-status-and-further-reading)).
+
+- **Corpus size** (not built): 26 documents fit in memory and a local index; a larger corpus would stress both.
+- **Incremental indexing** (not built): `make ingest` skips unchanged sources, but there is no streaming or scheduled update.
+- **A real search backend** (not built): replace the in-memory BM25 and local Chroma index with a service.
+- **Reranking and query rewriting** (not built): retrieval is one pass, with no second-stage ranking or rewritten queries.
+- **Access control and PII handling** (not built): every document is visible to every question and nothing is redacted.
+- **Caching and rate limits** (not built): no answer cache; only the eval is paced.
+- **Observability** (not built): no tracing, metrics or audit log beyond per-answer latency and cost.
+- **Eval at scale** (not built): the eval set is 35 questions run on demand, and the *Judge* is approximate.
+
+## Corpus and licensing
 
 [`corpus/manifest.json`](corpus/manifest.json) holds 26 reviewed English
-postmortems from 16 publishers: 6 Markdown postmortems from
+postmortems, the count reported by `make verify-corpus` (6 with a recorded
+license and 20 with unverified reuse terms). Six are Markdown postmortems from
 [Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem)
-(Apache-2.0, recorded in the license fields) and 20 HTML pages discovered
+(Apache-2.0, recorded in the license fields); the rest are HTML pages discovered
 through [Dan Luu's list](https://github.com/danluu/post-mortems), converted to
 Markdown.
 
-**License is not an eligibility criterion** for this local prototype. Reuse
-terms are recorded when known and are null otherwise; the list's URL is
+**License is not an eligibility criterion** for this local prototype
+([ADR 0001](docs/adr/0001-drop-license-eligibility-for-local-prototype.md)).
+Reuse terms are recorded when known and are null otherwise; the list's URL is
 provenance, not a license, and nothing here establishes reuse rights for the
-unlicensed entries. Keep the cache and index local.
+unlicensed entries. **Keep the cache and index local: cached source text and the
+vector index are never committed.**
 
 Each entry records `title`, `company`, canonical `source_url`, `license`,
 `license_url`, upstream `format` (`markdown` or `html`), `language` (`en`),
@@ -169,7 +392,7 @@ uv run python -m incident_rag.discover --limit 24 --output data/corpus-candidate
 
 ## Manual smoke test
 
-Last verified 2026-11-30; see [`ui-walkthrough.png`](docs/evidence/ui-walkthrough.png) and the Phase 2 screenshots in [`docs/evidence/`](docs/evidence/phase2-acceptance.md).
+Last verified 2026-11-30; the Phase 1 walkthrough is kept as historical evidence in [`ui-walkthrough.png`](docs/evidence/ui-walkthrough.png), with the Phase 2 screenshots in [`docs/evidence/`](docs/evidence/phase2-acceptance.md). The steps and what they must show are in [verification and review](docs/agents/verification.md).
 
 Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in `.env`:
 
@@ -184,22 +407,30 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
 5. `make eval ARGS=--retrieval-only` prints both modes side by side; the
    "Eval results" tab shows the same rows.
 
-## Project direction
+## Project status and further reading
 
-The project direction and workflow are described in [`prompt.md`](prompt.md),
-with local documentation conventions in [`docs/agents/`](docs/agents/)
-(including [verification and review](docs/agents/verification.md)). Where
-`prompt.md` and the approved spec differ (for example, the license rule), the
-spec is the source of truth.
+- **Phase 1 (MVP): done.** Ingestion, local index, cited answers and
+  abstention, CLI and UI. Spec: [`.scratch/incident-rag-phase1/spec.md`](.scratch/incident-rag-phase1/spec.md).
+- **Phase 2 (evaluation and hybrid retrieval): done, with one gap.** `make eval`,
+  the committed baseline and comparison records, and hybrid retrieval as the
+  default. The complete two-mode answer-level and judge run was not finished
+  ([ticket 11](.scratch/incident-rag-phase2/issues/11-complete-two-mode-api-eval.md) stays open). Spec:
+  [`.scratch/incident-rag-phase2/spec.md`](.scratch/incident-rag-phase2/spec.md);
+  acceptance report: [`docs/evidence/phase2-acceptance.md`](docs/evidence/phase2-acceptance.md).
+- **Phase 3 (stretch goals): not attempted.** Incremental indexing, PII handling,
+  access controls and an audit log were optional and were never specified or built.
+- **Phase 4 (this write-up): implemented, pending review.** The README rewrite, with no change to
+  application behaviour; acceptance report: [`docs/evidence/phase4-acceptance.md`](docs/evidence/phase4-acceptance.md). Spec: [`.scratch/incident-rag-phase4/spec.md`](.scratch/incident-rag-phase4/spec.md).
 
-Implementation is planned in phases: the MVP (Phase 1), then retrieval
-evaluation with one measured improvement (Phase 2: `make eval` and hybrid
-retrieval; spec in
-[`.scratch/incident-rag-phase2/spec.md`](.scratch/incident-rag-phase2/spec.md)),
-followed by optional stretch goals.
+Further reading:
 
-Cost is an estimate from the provider-reported token usage and the prices above,
-not billing. The defaults are Groq's list price for `openai/gpt-oss-120b`
-(verified 2026-11-30 at console.groq.com/docs/model/openai/gpt-oss-120b). With
-any other model the defaults do not apply: set both prices or the cost shows
-"unavailable". An abstention that skipped generation costs $0.
+- [`GLOSSARY.md`](GLOSSARY.md): the domain vocabulary used here (Postmortem,
+  Chunk, Index, Retrieval mode, Hybrid search, Citation, Abstention, False
+  abstention, Hit rate, MRR, Judge).
+- [`docs/adr/`](docs/adr/): [0001 license is not eligibility](docs/adr/0001-drop-license-eligibility-for-local-prototype.md),
+  [0002 local embeddings and Groq generation](docs/adr/0002-local-embeddings-and-groq-generation.md),
+  [0003 hybrid as the default retrieval mode](docs/adr/0003-hybrid-default-retrieval-mode.md).
+- [`prompt.md`](prompt.md) and [`docs/agents/`](docs/agents/) for the project's
+  workflow and local documentation conventions, including
+  [verification and review](docs/agents/verification.md). Where `prompt.md` and an
+  approved spec differ (for example, the license rule), the spec is the source of truth.
