@@ -46,7 +46,10 @@ make ui                          # Streamlit page with answer, sources, retrieve
 ```
 
 `make test` and `make ingest` need no API key. The first `make ingest` needs
-network access to download the sources and, once, the embedding model. Put the
+network access to download the sources and, once, the embedding model (about three
+minutes in total). A warning that one source's text "no longer matches the manifest
+content_sha256" is expected: the page changed upstream, it is still indexed, and the
+[corpus notes](#corpus-and-licensing) explain how to refetch it. Put the
 key only in `.env`, which is gitignored; never commit it. `make` loads `.env`
 automatically. Run `make hooks` once per clone to run `make test` before every push.
 
