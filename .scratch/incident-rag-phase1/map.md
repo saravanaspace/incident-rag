@@ -16,7 +16,7 @@
     [verification command](../../Makefile), [corpus documentation](../../README.md).
 - [04: Ingest postmortems into a persistent local index](./issues/04-ingest-eligible-postmortems.md)
   - Context: [ingestion](../../src/incident_rag/ingest.py),
-    [tests](../../tests/test_ingest.py).
+    [tests](../../tests/test_ingest.py), [workflow documentation](../../README.md).
 - [05: Expose the answer pipeline through the CLI](./issues/05-expose-answer-pipeline-cli.md)
   - Context: [CLI](../../src/incident_rag/cli.py),
     [tests](../../tests/test_cli_ui.py).
