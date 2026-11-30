@@ -123,7 +123,8 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
 ## Project direction
 
 The project direction and workflow are described in [`prompt.md`](prompt.md),
-with local documentation conventions in [`docs/agents/`](docs/agents/). Where
+with local documentation conventions in [`docs/agents/`](docs/agents/)
+(including [verification and review](docs/agents/verification.md)). Where
 `prompt.md` and the approved spec differ (for example, the license rule), the
 spec is the source of truth.
 
