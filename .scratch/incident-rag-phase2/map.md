@@ -27,3 +27,4 @@ branch (Bundle A), pass the baseline gate (07), then build 08–10 (Bundle B).
 - [01: Show latency, estimated cost and a cautious abstention](./issues/01-show-latency-cost-and-cautious-abstention.md)
   - Context: [pipeline implementation](../../src/incident_rag/pipeline.py),
     [CLI](../../src/incident_rag/cli.py), [UI](../../src/incident_rag/ui.py).
+- [02: Add a validated eval set](./issues/02-eval-set-and-validator.md): `src/incident_rag/eval.py`, `eval/eval_set.json`, `tests/test_eval.py`, `Makefile`.
