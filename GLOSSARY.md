@@ -57,6 +57,13 @@ postmortem, numbered by first retrieval and shared by the evidence prompt, CLI, 
 answer (the model replies `INSUFFICIENT_EVIDENCE`, or cites nothing). It is never
 presented as a successful answer.
 
+**False abstention** — An Abstention on an answerable eval question. The answer-level
+eval reports its rate over answerable questions.
+
+**Judge** — The approximate LLM pass (`JUDGE_MODEL`) that scores each non-abstained
+answer once for correctness and faithfulness, 0 to 2. Its scores are labelled
+approximate and never decide the default Retrieval mode.
+
 **Independent question** — Each question is answered only from retrieved evidence;
 earlier questions and answers, including displayed UI history, are never context.
 
