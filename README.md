@@ -208,7 +208,17 @@ Set `RETRIEVAL_MODE=vector` or pass `--retrieval-mode vector` for vector only.
 
 ## Screenshots
 
-_Screenshots are added in ticket 05._
+![Ask tab answering an RRDNS leap-second question in hybrid mode, with a numbered source, latency and estimated cost, and the Retrieved chunks panel showing a fused rank score](docs/evidence/phase4-ask-answer.png)
+
+_A grounded answer with a numbered source, latency, estimated cost and the expanded Retrieved chunks panel (hybrid mode, "Fused rank score"), with the retrieval mode selector above; captured 2026-11-30._
+
+![Ask tab showing an off-topic question answered with the cautious abstention wording, plus latency and estimated cost](docs/evidence/phase4-ask-abstention.png)
+
+_An off-topic question abstains in the cautious wording and still reports latency and estimated cost; captured 2026-11-30._
+
+![Eval results tab with the vector and hybrid retrieval metrics side by side and a per-question table](docs/evidence/phase4-eval-results.png)
+
+_The Eval results tab showing the retrieval-only comparison of vector and hybrid modes over the 35-question eval set; captured 2026-11-30._
 
 ## Evaluation results
 
