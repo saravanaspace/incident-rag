@@ -363,3 +363,22 @@ def test_plain_main_runs_the_answer_level_pass_and_exits_nonzero_when_incomplete
     out = capsys.readouterr().out
     assert code == 2
     assert "Abstention rate" in out and "Failed calls: 2" in out
+
+
+# --- results loader ---
+
+
+def test_load_results_reads_single_mode_file_and_rejects_bad_files(tmp_path: Path) -> None:
+    from incident_rag import eval_results as er
+
+    with pytest.raises(er.ResultsMissingError):
+        er.load_results(tmp_path / "none.json")
+    bad = tmp_path / "bad.json"
+    bad.write_text("[1]")
+    with pytest.raises(er.ResultsUnreadableError):
+        er.load_results(bad)
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps({"mode": "vector", "status": "complete", "metrics": {"a": {"b": 1.0}}}))
+    results = er.load_results(good)
+    assert results.complete and list(results.modes) == ["vector"]
+    assert er.flatten_metrics(results.modes["vector"]["metrics"]) == {"a.b": "1.000"}

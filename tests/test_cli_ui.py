@@ -1,7 +1,10 @@
 from pathlib import Path
 from unittest.mock import Mock
 
+import json
+
 import incident_rag.cli as cli
+import incident_rag.eval_results as eval_results
 import incident_rag.pipeline as pipeline
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -91,3 +94,60 @@ def test_ui_shows_answer_citations_chunks_and_answers_questions_independently(
     assert [w.value for w in app.warning] == [pipeline.ABSTENTION_MESSAGE]
     assert len(app.expander) == 2
     assert any("Latency: 1.00 s" in c.value and "Estimated cost: $0.000000" in c.value for c in app.caption)
+
+
+def _eval_app(monkeypatch: pytest.MonkeyPatch, path: Path) -> AppTest:
+    monkeypatch.setattr(eval_results, "RESULTS_PATH", path)
+    app = AppTest.from_file(str(Path(pipeline.__file__).with_name("ui.py")))
+    app.run()
+    return app
+
+
+def _body(hit: bool) -> dict[str, object]:
+    return {
+        "metrics": {"overall": {"hit_rate": 0.5}, "judge": {"correctness": 1.5}, "cost": 0.01},
+        "questions": [{"id": "q1", "category": "factual", "hit": hit, "rank": 1 if hit else None}],
+    }
+
+
+def test_ui_has_ask_and_eval_tabs_and_empty_state(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+    assert not app.exception
+    assert [t.label for t in app.tabs] == ["Ask", "Eval results"]
+    assert "make eval" in app.info[0].value
+
+
+def test_ui_eval_tab_reports_malformed_file_without_crashing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    bad = tmp_path / "r.json"
+    bad.write_text("{not json")
+    app = _eval_app(monkeypatch, bad)
+    assert not app.exception
+    assert "could not be used" in app.error[0].value
+
+
+def test_ui_eval_tab_shows_both_modes_misses_partial_and_approximate_label(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    results = tmp_path / "r.json"
+    results.write_text(
+        json.dumps(
+            {
+                "status": "budget-stopped",
+                "timestamp": "2026-01-01T00:00:00+00:00",
+                "models": {"generation": "m1"},
+                "extra": {"ignored": True},
+                "modes": {"vector": _body(False), "hybrid": _body(True)},
+            }
+        )
+    )
+    app = _eval_app(monkeypatch, results)
+    assert not app.exception
+    assert any("Partial run" in w.value for w in app.warning)
+    assert [s.value for s in app.subheader[:2]] == ["vector", "hybrid"]
+    tables = [t.value.to_dict("records") for t in app.table]
+    assert {"metric": "judge.correctness (approximate)", "value": "1.500"} in tables[0]
+    assert tables[-1] == [{"id": "q1", "category": "factual", "vector": "MISS", "hybrid": "hit (rank 1)"}]
