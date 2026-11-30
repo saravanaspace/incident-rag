@@ -29,7 +29,8 @@ such as *What is the capital of France?*, gets an abstention instead.
 
 Prerequisites:
 
-- Python 3.11 and [uv](https://docs.astral.sh/uv/).
+- git, `make` and [uv](https://docs.astral.sh/uv/). The project pins Python 3.11
+  (`>=3.11,<3.12`); `uv sync` uses a matching interpreter or downloads one.
 - A [Groq API key](https://console.groq.com/keys), needed only to ask questions
   (`make ask`, `make ui`) and for a full `make eval`.
 
@@ -218,7 +219,7 @@ _An off-topic question abstains in the cautious wording and still reports latenc
 
 ![Eval results tab with the vector and hybrid retrieval metrics side by side and a per-question table](docs/evidence/phase4-eval-results.png)
 
-_The Eval results tab showing the retrieval-only comparison of vector and hybrid modes over the 35-question eval set; captured 2026-11-30._
+_The Eval results tab showing the retrieval-only comparison of vector and hybrid modes over the 35-question eval set; captured 2026-11-30. It shows a local run, so its hybrid MRR (0.953) differs from the committed record (0.933) by the run-to-run variance described under [Evaluation results](#what-was-and-was-not-measured)._
 
 ## Evaluation results
 
@@ -409,13 +410,14 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
   acceptance report: [`docs/evidence/phase2-acceptance.md`](docs/evidence/phase2-acceptance.md).
 - **Phase 3 (stretch goals): not attempted.** Incremental indexing, PII handling,
   access controls and an audit log were optional and were never specified or built.
-- **Phase 4 (this write-up): in progress.** The README rewrite, with no change to
-  application behaviour. Spec: [`.scratch/incident-rag-phase4/spec.md`](.scratch/incident-rag-phase4/spec.md).
+- **Phase 4 (this write-up): implemented, pending review.** The README rewrite, with no change to
+  application behaviour; acceptance report: [`docs/evidence/phase4-acceptance.md`](docs/evidence/phase4-acceptance.md). Spec: [`.scratch/incident-rag-phase4/spec.md`](.scratch/incident-rag-phase4/spec.md).
 
 Further reading:
 
 - [`GLOSSARY.md`](GLOSSARY.md): the domain vocabulary used here (Postmortem,
-  Chunk, Index, Retrieval mode, Hybrid search, Citation, Abstention, Hit rate, MRR).
+  Chunk, Index, Retrieval mode, Hybrid search, Citation, Abstention, False
+  abstention, Hit rate, MRR, Judge).
 - [`docs/adr/`](docs/adr/): [0001 license is not eligibility](docs/adr/0001-drop-license-eligibility-for-local-prototype.md),
   [0002 local embeddings and Groq generation](docs/adr/0002-local-embeddings-and-groq-generation.md),
   [0003 hybrid as the default retrieval mode](docs/adr/0003-hybrid-default-retrieval-mode.md).
