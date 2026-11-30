@@ -1,7 +1,7 @@
 import json
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import incident_rag.eval as evalset
 import pytest
@@ -143,7 +143,7 @@ def index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         collection.add(
             ids=[chunk],
             documents=[f"chunk {chunk}"],
-            embeddings=[VECTORS[f"chunk {chunk}"]],
+            embeddings=cast(Any, [VECTORS[f"chunk {chunk}"]]),
             metadatas=[{"title": name, "company": name, "source_url": SRC[name]}],
         )
 
