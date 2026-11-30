@@ -58,3 +58,11 @@ def test_make_forwards_args_to_ask_and_eval() -> None:
     ask = _dry_run("ask", "QUESTION=why", "ARGS=--retrieval-mode hybrid")
     assert 'incident_rag.cli "why" --retrieval-mode hybrid' in ask
     assert "incident_rag.eval --retrieval-only" in _dry_run("eval", "ARGS=--retrieval-only")
+
+
+def test_glossary_defines_each_term_once() -> None:
+    glossary = Path(__file__).resolve().parents[1] / "GLOSSARY.md"
+    terms = re.findall(r"^\*\*(.+?)\*\* — ", glossary.read_text(encoding="utf-8"), re.MULTILINE)
+
+    duplicates = sorted({term for term in terms if terms.count(term) > 1})
+    assert not duplicates, f"terms defined more than once: {duplicates}"

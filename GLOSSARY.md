@@ -66,9 +66,3 @@ approximate and never decide the default Retrieval mode.
 
 **Independent question** — Each question is answered only from retrieved evidence;
 earlier questions and answers, including displayed UI history, are never context.
-
-**False abstention** — An abstention on an answerable eval question; its rate is
-the share of answerable questions the answer function declined.
-
-**Judge** — The model that grades an answer for correctness and faithfulness (0 to 2
-each). Its scores are approximate and its cost is reported separately from generation.
