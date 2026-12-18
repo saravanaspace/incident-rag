@@ -4,12 +4,12 @@
 
 **Blocked by:** 02
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] An "Act as user" selector on the Ask tab lists the users named in the manifest plus "(no user)", defaulting to a valid `INCIDENT_RAG_USER` when set, otherwise "(no user)".
 - [x] A caption says the selector is a test simulation, not authentication or a production security boundary.
 - [x] The selected user is passed to `answer_question`; the UI contains no filtering logic, and each question is still answered independently, and switching user clears the display-only history.
-- [ ] A manual walkthrough with headless Chromium shows the same question giving different results for a permitted user, another user and no user; screenshots are saved under `docs/evidence/` (per `docs/agents/verification.md`).
+- [x] A manual walkthrough with headless Chromium shows the same question giving different results for a permitted user, another user and no user; screenshots are saved under `docs/evidence/` (per `docs/agents/verification.md`). Retrieval used the real local index; generation used a localhost-only mock, not a live provider.
 - [x] Render tests in `tests/test_cli_ui.py` cover the selector, the caption and the user being forwarded. `make test` passes offline.
 
 ## Answer
@@ -24,34 +24,59 @@ simulation and history behavior.
 AppTest covers manifest-derived, deduplicated options; missing, valid, unknown and
 case-mismatched defaults; the simulation caveat; selected-user/`None` forwarding;
 independent questions; and clearing history when switching between named users,
-to no user, and back. Focused tests: 19 passed. `make test`: 241 passed and strict
-mypy passed (24 source files). `git diff --check` passed.
+to no user, and back. After integrating ticket 03, focused CLI/UI tests: 21 passed.
+For this follow-up, `make test`: 248 passed; strict mypy passed (24 source files).
+`git diff --check` passed. Both local servers were stopped after verification;
+the temporary mock server script was removed.
 
-### Manual evidence — blocked, not accepted
+### Manual evidence — real retrieval, local mock generation
 
-On 2026-12-18, started `make ui` on port 8514 in this worktree using only the
-approved ignored `.env` and `data` symlinks. No ingestion or index updates were run.
-Local Playwright drove headless Chromium and submitted the same question:
+The first attempt using the configured real API key returned `401 - Invalid API
+Key` for Alice and Bob. **No live-provider smoke test passed.** The user explicitly
+approved a replacement walkthrough using a local mock generator; the screenshots
+below replace the earlier provider-error captures.
+
+On 2026-12-18, removed this worktree's `.env` symlink and started `make ui` on port
+8514 with `OPENAI_API_KEY=dummy`,
+`OPENAI_BASE_URL=http://127.0.0.1:8515/v1`, and
+`OPENAI_GENERATION_MODEL=local-mock`. Only the approved ignored `data` symlink
+pointed to the existing shared Chroma index. The real shared retrieval pipeline,
+manifest ACLs, embeddings and Chroma retrieval were unchanged; no ingestion or
+index update commands were run. Embeddings used the cached model in offline mode.
+
+The local OpenAI-compatible mock bound only to `127.0.0.1`. It inspected the
+generation prompt for the Cloudflare leap-second source URL, returned a harmless
+paraphrased answer with the matching citation number when present, and returned
+`INSUFFICIENT_EVIDENCE` otherwise. It did not log prompts or excerpts: only an
+in-memory request count and evidence-presence booleans were inspected. No external
+generation provider was called, and browser requests to external hosts were
+blocked. The Alice answer explicitly says “Local mock generator (test only)”;
+named-user estimated cost is unavailable rather than a real-provider estimate.
+
+Local Playwright drove headless Chromium and submitted the same question for each
+selection:
 “How did the leap second affect Cloudflare's DNS?”
 
 - [Alice screenshot](../../../docs/evidence/phase3-04-ask-alice.png):
-  generation failed with `401 - Invalid API Key`.
+  the real retrieved evidence contained the permitted Cloudflare source; the
+  local mock returned a cited, clearly labelled test answer.
 - [Bob screenshot](../../../docs/evidence/phase3-04-ask-bob.png):
-  generation also failed with `401 - Invalid API Key`; the expected abstention
-  could not be verified.
+  the real retrieved evidence and generation prompt contained no Cloudflare
+  leap-second source; the mock returned `INSUFFICIENT_EVIDENCE`, displayed as the
+  normal cautious abstention with no restricted citation.
 - [No-user screenshot](../../../docs/evidence/phase3-04-ask-no-user.png):
-  the cautious abstention appeared with zero generation time and zero estimated
-  cost.
+  the shared pipeline returned the cautious abstention before generation, with
+  zero generation time and zero estimated cost. The mock request count remained
+  unchanged.
 
 All three screenshots were saved locally and visually checked: the selector and
-simulation caption are visible, no credentials or corpus excerpts are shown, and
-the no-user Retrieved chunks panel is collapsed (named-user errors have no panel).
-For the error screenshots, the submitted question was re-entered as an unsent
-draft so the attempted question is visible beside the error. A live switch from
-no user back to Alice cleared the displayed abstention and chunk panel.
+simulation caption are visible, Retrieved chunks is collapsed, and no credentials,
+errors, 401 messages or corpus excerpts are visible. Each user switch cleared all
+displayed history before the next question. Switching from no user back to Alice
+also cleared the displayed abstention and chunk panel without another model call.
+The completed walkthrough recorded exactly two mock requests: Cloudflare evidence
+present for Alice and absent for Bob; no user made no generation request.
 
-**Remaining blocker for parent follow-up:** provide a working generation credential
-in the gitignored environment, rerun the same question for all three selections,
-and replace the Alice/Bob error screenshots with a supported Alice answer and
-Bob's cautious abstention. Until then this ticket remains **claimed** and the
-manual acceptance checkbox stays unticked.
+This closes the UI simulation acceptance using real retrieval and mock generation,
+not live-provider answer-quality acceptance. The invalid real credential remains
+an environment limitation for any separate live-provider smoke test.
