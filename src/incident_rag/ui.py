@@ -1,9 +1,11 @@
 """Single-file Streamlit page; all retrieval and generation lives in the pipeline."""
 
+import os
+
 import streamlit as st
 from openai import OpenAIError
 
-from incident_rag import eval_results
+from incident_rag import corpus, eval_results
 from incident_rag.pipeline import (
     DEFAULT_RETRIEVAL_MODE,
     RETRIEVAL_MODES,
@@ -92,6 +94,28 @@ ask_tab, eval_tab = st.tabs(["Ask", "Eval results"])
 with eval_tab:
     render_eval_results()
 with ask_tab:
+    try:
+        manifest = corpus.load_manifest()
+        if any(corpus.find_problems(document) for document in manifest):
+            raise ValueError("Invalid manifest")
+        users = sorted({user for document in manifest for user in document.allowed_users})
+    except (OSError, ValueError):
+        st.error("The user selector could not load a valid corpus manifest.")
+        st.stop()
+    user_options = [None, *users]
+    default_user = os.environ.get("INCIDENT_RAG_USER")
+    user = st.selectbox(
+        "Act as user",
+        user_options,
+        index=user_options.index(default_user) if default_user in users else 0,
+        format_func=lambda value: "(no user)" if value is None else value,
+    )
+    st.caption(
+        "Test simulation only, not authentication or a production security boundary."
+    )
+    if "history_user" not in st.session_state or st.session_state["history_user"] != user:
+        st.session_state["history"] = []
+    st.session_state["history_user"] = user
     history: list[tuple[str, AnswerResult]] = st.session_state.setdefault("history", [])
     try:
         default_mode = retrieval_mode()
@@ -107,7 +131,7 @@ with ask_tab:
     if question := st.chat_input("Ask a question"):
         try:
             with st.spinner("Searching postmortems..."):
-                history.append((question, answer_question(question, mode=mode)))
+                history.append((question, answer_question(question, mode=mode, user=user)))
         except (ValueError, RuntimeError, OpenAIError) as error:
             st.error(str(error))
 

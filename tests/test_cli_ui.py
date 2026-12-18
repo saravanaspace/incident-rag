@@ -1,9 +1,11 @@
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
 import json
 
 import incident_rag.cli as cli
+import incident_rag.corpus as corpus
 import incident_rag.eval_results as eval_results
 import incident_rag.pipeline as pipeline
 import pytest
@@ -95,9 +97,42 @@ def test_cli_reports_pipeline_errors_without_a_traceback(
     assert "make ingest" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("environment_user", "selected"),
+    [(None, None), ("alice", "alice"), ("unknown", None), ("Alice", None)],
+)
+def test_ui_user_selector_uses_manifest_and_environment_with_simulation_caveat(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    environment_user: str | None, selected: str | None,
+) -> None:
+    document = corpus.load_manifest()[0]
+    monkeypatch.setattr(corpus, "load_manifest", Mock(return_value=[
+        replace(document, allowed_users=("zoe", "alice")),
+        replace(document, allowed_users=("alice", "bob")),
+        replace(document, allowed_users=()),
+    ]))
+    if environment_user is None:
+        monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
+    else:
+        monkeypatch.setenv("INCIDENT_RAG_USER", environment_user)
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+
+    assert not app.exception
+    selector = next(s for s in app.selectbox if s.label == "Act as user")
+    assert selector.options == ["(no user)", "alice", "bob", "zoe"]
+    assert selector.value == selected
+    assert any(
+        "test simulation" in c.value.lower()
+        and "not authentication" in c.value.lower()
+        and "production security boundary" in c.value.lower()
+        for c in app.caption
+    )
+
+
 def test_ui_shows_answer_citations_chunks_and_answers_questions_independently(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
     answer = Mock(side_effect=[ANSWERED, ABSTAINED])
     monkeypatch.setattr(pipeline, "answer_question", answer)
     monkeypatch.setattr(eval_results, "RESULTS_PATH", tmp_path / "missing.json")
@@ -117,10 +152,44 @@ def test_ui_shows_answer_citations_chunks_and_answers_questions_independently(
         ("How did it recover?",),
         ("Unrelated?",),
     ]
-    assert [call.kwargs for call in answer.call_args_list] == [{"mode": "hybrid"}] * 2
+    assert [call.kwargs for call in answer.call_args_list] == [
+        {"mode": "hybrid", "user": None}
+    ] * 2
     assert [w.value for w in app.warning] == [pipeline.ABSTENTION_MESSAGE]
     assert len(app.expander) == 2
     assert any("Latency: 1.00 s" in c.value and "Estimated cost: $0.000000" in c.value for c in app.caption)
+
+
+@pytest.mark.parametrize(("first_user", "next_user"), [("alice", "bob"), ("alice", None), (None, "alice")])
+def test_ui_switching_users_clears_display_history_and_forwards_only_current_question(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    first_user: str | None, next_user: str | None,
+) -> None:
+    monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
+    answer = Mock(side_effect=[ANSWERED, ABSTAINED])
+    monkeypatch.setattr(pipeline, "answer_question", answer)
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+    selector = next(s for s in app.selectbox if s.label == "Act as user")
+    selector.set_value(first_user).run()
+    app.chat_input[0].set_value("How did it recover?").run()
+    assert not app.exception
+    assert len(app.chat_message) == 2
+    answer.assert_called_once_with("How did it recover?", mode="hybrid", user=first_user)
+
+    next(s for s in app.selectbox if s.label == "Act as user").set_value(next_user).run()
+    assert not app.exception
+    assert not app.chat_message
+    assert not app.expander
+    assert "Failover restored service [1]." not in [m.value for m in app.markdown]
+    answer.assert_called_once()
+
+    app.chat_input[0].set_value("Unrelated?").run()
+    answer.assert_called_with("Unrelated?", mode="hybrid", user=next_user)
+    assert len(app.chat_message) == 2
+    assert [w.value for w in app.warning] == [pipeline.ABSTENTION_MESSAGE]
+    next(s for s in app.selectbox if s.label == "Act as user").set_value(first_user).run()
+    assert not app.chat_message
+    assert not app.expander
 
 
 def _eval_app(monkeypatch: pytest.MonkeyPatch, path: Path) -> AppTest:

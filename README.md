@@ -11,9 +11,10 @@ cites the Cloudflare postmortem by number; a question the corpus cannot answer,
 such as *What is the capital of France?*, gets an abstention instead.
 
 **Access-control rollout:** the shared pipeline now requires a permitted `user`
-to return evidence. CLI/eval user arguments and the UI simulation selector are
-tracked in [tickets 03 and 04](.scratch/incident-rag-phase3-access-control/map.md);
-until they land, those callers omit the user and see no evidence (Ask abstains).
+to return evidence. The UI supports the simulation selector described below.
+CLI/eval user arguments are tracked in
+[ticket 03](.scratch/incident-rag-phase3-access-control/issues/03-cli-and-eval-user-argument.md);
+until it lands, those callers omit the user and see no evidence (Ask abstains).
 The command examples below describe the completed command integration.
 
 ## Contents
@@ -134,6 +135,12 @@ errors do not identify restricted documents.
 
 User selection is a test simulation, not authentication or a production security
 boundary. Local corpus files and the index are not protected from disk access.
+
+On the UI's Ask tab, **Act as user** lists the manifest's user names and
+**(no user)**. It defaults to `INCIDENT_RAG_USER` if that exact name is listed,
+otherwise to no user. Switching users clears all display-only history, including
+answers, citations and retrieved chunks. Every question remains independent;
+the selector only passes the chosen user to the shared pipeline.
 
 Cost is an estimate from the provider-reported token usage and the prices above,
 not billing. The defaults are Groq's list price for `openai/gpt-oss-120b`

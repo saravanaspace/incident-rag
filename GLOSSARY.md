@@ -8,7 +8,8 @@ Domain vocabulary for Incident RAG. Use these terms in issues, code, and tests.
 join it only by explicit review; discovery never edits it.
 
 **User** — The exact, case-sensitive name asking a question in the access-control
-simulation; it is not an authenticated identity.
+simulation; it is not an authenticated identity. The UI's *Act as user* selector
+switches this simulated User and clears display-only history.
 
 **Access control** — Per-postmortem permission for named Users to see its evidence,
 citations and supported answers. No User or no permission means no access.
