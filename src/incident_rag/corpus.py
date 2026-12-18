@@ -216,6 +216,22 @@ def load_manifest(path: Path = MANIFEST_PATH) -> list[CandidateDocument]:
     return [_candidate_from_json(raw) for raw in data["candidates"]]
 
 
+def load_manifest_users(path: Path = MANIFEST_PATH) -> tuple[str, ...]:
+    """Return sorted unique users from a valid manifest."""
+    candidates = load_manifest(path)
+    if any(find_problems(candidate) for candidate in candidates):
+        raise ValueError("Invalid manifest")
+    return tuple(
+        sorted(
+            {
+                user
+                for document in candidates
+                for user in document.allowed_users
+            }
+        )
+    )
+
+
 def save_manifest(candidates: Sequence[CandidateDocument], path: Path) -> None:
     """Write a new manifest without overwriting an existing reviewed file."""
     records = [

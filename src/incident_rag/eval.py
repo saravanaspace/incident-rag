@@ -156,7 +156,13 @@ def _category_metrics(rows: Sequence[dict[str, Any]], coverage: bool = False) ->
     return metrics
 
 
-DEFAULT_USER = "alice"  # for direct calls; the command line requires an explicit user
+def _require_scoring_user(user: str | None) -> str:
+    if user is None or not user.strip():
+        raise ValueError(
+            "A scoring run needs an explicit user; pass user=... "
+            "(no user would score an empty view)."
+        )
+    return user
 
 
 def _settings() -> dict[str, Any]:
@@ -175,10 +181,11 @@ def run_retrieval_eval(
     eval_path: Path = EVAL_SET_PATH,
     results_path: Path | None = None,
     mode: str = pipeline.DEFAULT_RETRIEVAL_MODE,
-    user: str = DEFAULT_USER,
+    user: str | None = None,
     retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] | None = None,
 ) -> dict[str, Any]:
     """Score the Retrieval step only, as `user`; generation is never invoked."""
+    user = _require_scoring_user(user)
     retrieve = retrieve or partial(pipeline.retrieve, user=user)
     rows: list[dict[str, Any]] = []
     unanswerable: list[dict[str, Any]] = []
@@ -254,10 +261,11 @@ def run_retrieval_comparison(
     eval_path: Path = EVAL_SET_PATH,
     results_path: Path | None = None,
     modes: Sequence[str] = pipeline.RETRIEVAL_MODES,
-    user: str = DEFAULT_USER,
+    user: str | None = None,
     retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] | None = None,
 ) -> dict[str, Any]:
     """Score the Retrieval step of every mode over the same questions; generation never runs."""
+    user = _require_scoring_user(user)
     results = _combine(
         [
             run_retrieval_eval(questions, eval_path=eval_path, mode=m, user=user, retrieve=retrieve)
@@ -439,7 +447,7 @@ def run_answer_eval(
     progress_path: Path | None = None,
     fresh: bool = False,
     modes: Sequence[str] = (pipeline.DEFAULT_RETRIEVAL_MODE,),
-    user: str = DEFAULT_USER,
+    user: str | None = None,
     retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] | None = None,
     answer: Callable[[str, str], pipeline.AnswerResult] | None = None,
     judge: Callable[..., judge_mod.JudgeResult] | None = None,
@@ -453,6 +461,7 @@ def run_answer_eval(
     reuses them instead of repeating provider calls. When a later mode retrieves the same
     chunks in the same order as an earlier one, that answer and judgement are reused.
     """
+    user = _require_scoring_user(user)
     retrieve = retrieve or partial(pipeline.retrieve, user=user)
     answer = answer or (lambda text, mode: pipeline.answer_question(text, mode=mode, user=user))
     judge = judge or judge_mod.judge_answer

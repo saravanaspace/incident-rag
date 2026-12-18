@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import incident_rag.eval as evalset
+import incident_rag.pipeline as pipeline
 import pytest
 from incident_rag.corpus import (
     CandidateDocument, ReuseTerms, SourceFormat, load_manifest, save_manifest,
@@ -112,6 +113,34 @@ def test_main_fails_with_the_validation_message(
     assert "needs at least 1 expected source" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "run",
+    [
+        evalset.run_retrieval_eval,
+        evalset.run_retrieval_comparison,
+        evalset.run_answer_eval,
+    ],
+)
+@pytest.mark.parametrize("user", ["omitted", None, ""])
+def test_scoring_runs_reject_missing_user_before_accessing_index(
+    run: Any,
+    user: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def reject_access(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("scoring started before the user was validated")
+
+    monkeypatch.setattr(pipeline, "index_identity", reject_access)
+    monkeypatch.setattr(pipeline, "generation_model", reject_access)
+    kwargs: dict[str, Any] = {"eval_path": tmp_path / "unused.json"}
+    if user != "omitted":
+        kwargs["user"] = user
+
+    with pytest.raises(ValueError, match="explicit user"):
+        run([], **kwargs)
+
+
 def test_committed_eval_set_is_valid_against_the_manifest() -> None:
     questions = evalset.load_eval_set(
         known_sources=frozenset(d.source_url for d in load_manifest())
@@ -199,6 +228,7 @@ def test_retrieval_only_scores_distinct_sources_and_writes_latest_file(
         eval_path=eval_path,
         results_path=results_path,
         mode="vector",
+        user="alice",
         retrieve=partial(retrieve, user="alice"),
     )
 
@@ -322,6 +352,7 @@ def _run(
         eval_path=eval_path,
         results_path=tmp_path / "latest.json",
         answer=answer,
+        user="alice",
         retrieve=partial(retrieve, user="alice"),
         judge=judge,
         pacer=Pacer(rpm, tpm, budget, clock=clock, sleep=clock.sleep),
@@ -619,6 +650,7 @@ def test_hybrid_scores_strictly_higher_than_vector_on_an_exact_keyword_question(
         evalset.load_eval_set(eval_path, known_sources=set(SRC.values())),
         eval_path=eval_path,
         results_path=tmp_path / "latest.json",
+        user="alice",
         retrieve=partial(retrieve, user="alice"),
     )
 

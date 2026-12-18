@@ -217,3 +217,24 @@ def test_committed_manifest_gives_alice_everything_and_bob_all_but_three() -> No
         'Incident Report: November 8, 2021 - Jobs stuck in a "not running" state',
         "Summary of the Amazon EC2, Amazon EBS, and Amazon RDS Service Event in the EU West Region",
     ]
+
+
+def test_manifest_users_are_sorted_unique_and_manifest_validation_is_enforced(
+    tmp_path: Path,
+) -> None:
+    path = _write(
+        tmp_path / "manifest.json",
+        [
+            replace(LICENSED, allowed_users=("zoe", "alice")),
+            replace(UNLICENSED, allowed_users=("alice", "bob")),
+        ],
+    )
+
+    assert corpus.load_manifest_users(path) == ("alice", "bob", "zoe")
+
+    malformed = _write(
+        tmp_path / "malformed.json",
+        [replace(LICENSED, allowed_users=("alice", 3))],  # type: ignore[arg-type]
+    )
+    with pytest.raises(ValueError, match="Invalid manifest"):
+        corpus.load_manifest_users(malformed)

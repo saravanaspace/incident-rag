@@ -147,6 +147,22 @@ def test_ui_user_selector_uses_manifest_and_environment_with_simulation_caveat(
     )
 
 
+def test_ui_reports_an_invalid_manifest_without_showing_user_choices(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    document = corpus.load_manifest()[0]
+    monkeypatch.setattr(
+        corpus,
+        "load_manifest",
+        Mock(return_value=[replace(document, allowed_users=("alice", 3))]),  # type: ignore[arg-type]
+    )
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+
+    assert not app.exception
+    assert app.error[0].value == "The user selector could not load a valid corpus manifest."
+    assert not any(selector.label == "Act as user" for selector in app.selectbox)
+
+
 def test_ui_shows_answer_citations_chunks_and_answers_questions_independently(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

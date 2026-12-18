@@ -97,10 +97,7 @@ with eval_tab:
     render_eval_results()
 with ask_tab:
     try:
-        manifest = corpus.load_manifest()
-        if any(corpus.find_problems(document) for document in manifest):
-            raise ValueError("Invalid manifest")
-        users = sorted({user for document in manifest for user in document.allowed_users})
+        users = corpus.load_manifest_users()
     except (OSError, ValueError):
         st.error("The user selector could not load a valid corpus manifest.")
         st.stop()
