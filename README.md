@@ -10,6 +10,12 @@ Example question: *How did the leap second affect Cloudflare's DNS?* The answer
 cites the Cloudflare postmortem by number; a question the corpus cannot answer,
 such as *What is the capital of France?*, gets an abstention instead.
 
+**Access-control rollout:** the shared pipeline now requires a permitted `user`
+to return evidence. CLI/eval user arguments and the UI simulation selector are
+tracked in [tickets 03 and 04](.scratch/incident-rag-phase3-access-control/map.md);
+until they land, those callers omit the user and see no evidence (Ask abstains).
+The command examples below describe the completed command integration.
+
 ## Contents
 
 - [Quick start](#quick-start)
@@ -108,6 +114,26 @@ The index records the embedding model it was built with. If you change
 Chunking and top-k are fixed: five chunks are returned; documents are split
 into 1,000-character chunks with 200 characters of overlap. The retrieval mode
 is the only swappable setting.
+
+### Shared-pipeline access control
+
+`retrieve(question, mode="hybrid", user=None)` and
+`answer_question(question, mode=None, user=None)` read
+`corpus/manifest.json` on every call. Pass an exact, case-sensitive user name,
+for example `answer_question("What restored service?", user="alice")`.
+Only approved manifest sources listing that user in `allowed_users` are eligible;
+changing access requires no re-ingestion. Missing, null or empty user lists deny
+everyone. Rejected or unlisted sources cannot be retrieved.
+
+Vector search filters source URLs before top-k. Hybrid search also derives its
+keyword statistics and rankings solely from permitted chunks before fusion.
+No user or no accessible documents gives the usual cautious abstention without
+embedding or generation. Unreadable/malformed manifest files or malformed user lists
+raise `AccessManifestError` rather than falling back to unrestricted retrieval;
+errors do not identify restricted documents.
+
+User selection is a test simulation, not authentication or a production security
+boundary. Local corpus files and the index are not protected from disk access.
 
 Cost is an estimate from the provider-reported token usage and the prices above,
 not billing. The defaults are Groq's list price for `openai/gpt-oss-120b`

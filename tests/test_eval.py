@@ -1,11 +1,15 @@
 import json
 from collections import Counter
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
 import incident_rag.eval as evalset
 import pytest
-from incident_rag.corpus import load_manifest
+from incident_rag.corpus import (
+    CandidateDocument, ReuseTerms, SourceFormat, load_manifest, save_manifest,
+)
+from incident_rag.pipeline import retrieve
 
 KNOWN = frozenset({"https://a.example/1", "https://a.example/2", "https://a.example/3"})
 
@@ -136,6 +140,17 @@ VECTORS = {
 def index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import incident_rag.pipeline as pipeline
 
+    manifest = tmp_path / "manifest.json"
+    save_manifest([
+        CandidateDocument(
+            title=name, company=name, source_url=url, reuse_terms=ReuseTerms(),
+            format=SourceFormat.MARKDOWN, language="en",
+            retrieved_at="2026-01-01T00:00:00+00:00", content_sha256="a" * 64,
+            allowed_users=("alice",),
+        )
+        for name, url in SRC.items()
+    ], manifest)
+    monkeypatch.setattr(pipeline, "MANIFEST_PATH", manifest)
     monkeypatch.setattr(pipeline, "VECTOR_STORE_DIR", tmp_path / "chroma")
     monkeypatch.setattr(pipeline, "embed", lambda texts: [VECTORS[t] for t in texts])
     collection = pipeline.open_collection(create=True)
@@ -183,6 +198,7 @@ def test_retrieval_only_scores_distinct_sources_and_writes_latest_file(
         eval_path=eval_path,
         results_path=results_path,
         mode="vector",
+        retrieve=partial(retrieve, user="alice"),
     )
 
     metrics = results["metrics"]
@@ -305,6 +321,7 @@ def _run(
         eval_path=eval_path,
         results_path=tmp_path / "latest.json",
         answer=answer,
+        retrieve=partial(retrieve, user="alice"),
         judge=judge,
         pacer=Pacer(rpm, tpm, budget, clock=clock, sleep=clock.sleep),
         judge_pacer=Pacer(
@@ -598,6 +615,7 @@ def test_hybrid_scores_strictly_higher_than_vector_on_an_exact_keyword_question(
         evalset.load_eval_set(eval_path, known_sources=set(SRC.values())),
         eval_path=eval_path,
         results_path=tmp_path / "latest.json",
+        retrieve=partial(retrieve, user="alice"),
     )
 
     modes = results["modes"]

@@ -7,6 +7,12 @@ Domain vocabulary for Incident RAG. Use these terms in issues, code, and tests.
 **Manifest** — The reviewed list of postmortems in `corpus/manifest.json`. Entries
 join it only by explicit review; discovery never edits it.
 
+**User** — The exact, case-sensitive name asking a question in the access-control
+simulation; it is not an authenticated identity.
+
+**Access control** — Per-postmortem permission for named Users to see its evidence,
+citations and supported answers. No User or no permission means no access.
+
 **Corpus gate** — The check that enables ingestion only when 20 to 30 manifest
 entries are valid.
 

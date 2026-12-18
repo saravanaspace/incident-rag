@@ -11,6 +11,7 @@ import httpx2
 import incident_rag.pipeline as pipeline
 import pytest
 from chromadb.errors import NotFoundError
+from incident_rag.corpus import CandidateDocument, ReuseTerms, SourceFormat, save_manifest
 from openai import OpenAI
 from pytest import MonkeyPatch
 
@@ -76,7 +77,7 @@ def test_answer_question_returns_citations_and_scored_retrieved_chunks(
     collection = _collection()
     embed = _install_providers(monkeypatch, client, collection)
 
-    result = pipeline.answer_question("How did the service recover?")
+    result = pipeline.answer_question("How did the service recover?", user="alice")
 
     assert result.answer == "The service recovered after a database failover [1]."
     assert result.abstained is False
@@ -113,7 +114,7 @@ def test_answer_question_reports_model_abstention(monkeypatch: MonkeyPatch) -> N
     collection = _collection()
     _install_providers(monkeypatch, client, collection)
 
-    result = pipeline.answer_question("What color was the server room?")
+    result = pipeline.answer_question("What color was the server room?", user="alice")
 
     assert result.abstained is True
     assert result.answer == pipeline.ABSTENTION_MESSAGE
@@ -128,7 +129,7 @@ def test_answer_question_uses_configured_models(monkeypatch: MonkeyPatch) -> Non
     collection = _collection()
     _install_providers(monkeypatch, client, collection)
 
-    pipeline.answer_question("How did the service recover?")
+    pipeline.answer_question("How did the service recover?", user="alice")
 
     assert pipeline.embedding_model() == "embedding-test"
     assert client.chat.completions.create.call_args.kwargs["model"] == "generation-test"
@@ -137,8 +138,8 @@ def test_answer_question_uses_configured_models(monkeypatch: MonkeyPatch) -> Non
 def test_clients_are_reused_across_questions(monkeypatch: MonkeyPatch) -> None:
     _install_providers(monkeypatch, _client(), _collection())
 
-    pipeline.answer_question("How did the service recover?")
-    pipeline.answer_question("What failed first?")
+    pipeline.answer_question("How did the service recover?", user="alice")
+    pipeline.answer_question("What failed first?", user="alice")
 
     assert pipeline.OpenAI.call_count == 1  # type: ignore[attr-defined]
     assert pipeline.PersistentClient.call_count == 1  # type: ignore[attr-defined]
@@ -169,7 +170,7 @@ def test_answer_question_uses_default_or_configured_generation_endpoint(
     with httpx2.Client(transport=httpx2.MockTransport(transport)) as http_client:
         monkeypatch.setattr(pipeline, "OpenAI", partial(OpenAI, http_client=http_client))
 
-        result = pipeline.answer_question("How did the service recover?")
+        result = pipeline.answer_question("How did the service recover?", user="alice")
 
     assert result.answer == "Failover restored service [1]."
     transport.assert_called_once()
@@ -188,7 +189,7 @@ def test_answer_question_abstains_without_calling_generation_when_nothing_is_ret
     }
     _install_providers(monkeypatch, client, collection)
 
-    result = pipeline.answer_question("What color was the server room?")
+    result = pipeline.answer_question("What color was the server room?", user="alice")
 
     assert result.abstained is True
     assert result.answer == pipeline.ABSTENTION_MESSAGE
@@ -203,7 +204,7 @@ def test_answer_question_abstains_when_answer_cites_no_retrieved_source(
     client = _client("The service recovered after a database failover.")
     _install_providers(monkeypatch, client, _collection())
 
-    result = pipeline.answer_question("How did the service recover?")
+    result = pipeline.answer_question("How did the service recover?", user="alice")
 
     assert result.abstained is True
     assert result.citations == []
@@ -216,7 +217,7 @@ def test_abstention_token_with_extra_text_or_citation_still_abstains(
     client = _client("INSUFFICIENT_EVIDENCE [1]")
     _install_providers(monkeypatch, client, _collection())
 
-    result = pipeline.answer_question("What color was the server room?")
+    result = pipeline.answer_question("What color was the server room?", user="alice")
 
     assert result.abstained is True
     assert result.citations == []
@@ -250,7 +251,7 @@ def test_citations_are_numbered_by_source_and_parse_grouped_references(
     client = _client(answer)
     _install_providers(monkeypatch, client, _two_source_collection())
 
-    result = pipeline.answer_question("Which incidents match?")
+    result = pipeline.answer_question("Which incidents match?", user="alice")
 
     assert [citation.number for citation in result.citations] == numbers
     prompt = client.chat.completions.create.call_args.kwargs["messages"][1]["content"]
@@ -271,7 +272,7 @@ def test_missing_index_fails_before_calling_providers(monkeypatch: MonkeyPatch) 
     )
 
     with pytest.raises(pipeline.IndexNotReadyError, match="make ingest"):
-        pipeline.answer_question("Anything?")
+        pipeline.answer_question("Anything?", user="alice")
 
     embed.assert_not_called()
 
@@ -283,7 +284,7 @@ def test_empty_index_fails_before_calling_providers(monkeypatch: MonkeyPatch) ->
     embed = _install_providers(monkeypatch, client, collection)
 
     with pytest.raises(pipeline.IndexNotReadyError, match="empty"):
-        pipeline.answer_question("Anything?")
+        pipeline.answer_question("Anything?", user="alice")
 
     embed.assert_not_called()
 
@@ -297,7 +298,7 @@ def test_index_built_with_another_embedding_model_is_rejected(
     embed = _install_providers(monkeypatch, client, collection)
 
     with pytest.raises(pipeline.IndexNotReadyError, match="some-other-model"):
-        pipeline.answer_question("Anything?")
+        pipeline.answer_question("Anything?", user="alice")
 
     embed.assert_not_called()
 
@@ -318,6 +319,26 @@ def _clean_price_env(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setenv("RETRIEVAL_MODE", "vector")
 
 
+@pytest.fixture(autouse=True)
+def _authorized_manifest(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
+    manifest = tmp_path / "manifest.json"
+    urls = [
+        "https://example.com/postmortem", "https://a.example", "https://b.example",
+        *[f"https://{name}.example/pm" for name in ("a", "b", "c", "d", "e", "k", "replacement")],
+        "https://example.com/0", "https://example.com/1",
+    ]
+    save_manifest([
+        CandidateDocument(
+            title=url, company="Example", source_url=url, reuse_terms=ReuseTerms(),
+            format=SourceFormat.MARKDOWN, language="en",
+            retrieved_at="2026-01-01T00:00:00+00:00", content_sha256="a" * 64,
+            allowed_users=("alice",),
+        )
+        for url in urls
+    ], manifest)
+    monkeypatch.setattr(pipeline, "MANIFEST_PATH", manifest)
+
+
 def test_cost_is_computed_from_reported_usage_and_configured_prices(
     monkeypatch: MonkeyPatch,
 ) -> None:
@@ -325,7 +346,7 @@ def test_cost_is_computed_from_reported_usage_and_configured_prices(
     monkeypatch.setenv("OPENAI_OUTPUT_PRICE_PER_M", "10")
     _install_providers(monkeypatch, _client(usage=_usage()), _collection())
 
-    result = pipeline.answer_question("How did the service recover?")
+    result = pipeline.answer_question("How did the service recover?", user="alice")
 
     assert result.cost_usd == pytest.approx(9.0)  # 2M * $2/M + 0.5M * $10/M
 
@@ -335,7 +356,7 @@ def test_default_prices_apply_to_the_default_generation_model(
 ) -> None:
     _install_providers(monkeypatch, _client(usage=_usage()), _collection())
 
-    result = pipeline.answer_question("How did the service recover?")
+    result = pipeline.answer_question("How did the service recover?", user="alice")
 
     assert result.cost_usd == pytest.approx(0.60)  # 2M * $0.15/M + 0.5M * $0.60/M
 
@@ -343,7 +364,7 @@ def test_default_prices_apply_to_the_default_generation_model(
 def test_cost_is_unavailable_when_usage_is_missing(monkeypatch: MonkeyPatch) -> None:
     _install_providers(monkeypatch, _client(usage=None), _collection())
 
-    assert pipeline.answer_question("How did the service recover?").cost_usd is None
+    assert pipeline.answer_question("How did the service recover?", user="alice").cost_usd is None
 
 
 def test_cost_is_unavailable_for_a_custom_model_without_configured_prices(
@@ -352,14 +373,14 @@ def test_cost_is_unavailable_for_a_custom_model_without_configured_prices(
     monkeypatch.setenv("OPENAI_GENERATION_MODEL", "other/model")
     _install_providers(monkeypatch, _client(usage=_usage()), _collection())
 
-    assert pipeline.answer_question("How did the service recover?").cost_usd is None
+    assert pipeline.answer_question("How did the service recover?", user="alice").cost_usd is None
 
 
 def test_invalid_price_makes_cost_unavailable(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setenv("OPENAI_INPUT_PRICE_PER_M", "free")
     _install_providers(monkeypatch, _client(usage=_usage()), _collection())
 
-    assert pipeline.answer_question("How did the service recover?").cost_usd is None
+    assert pipeline.answer_question("How did the service recover?", user="alice").cost_usd is None
 
 
 def test_latency_reports_retrieval_and_generation_separately(
@@ -369,7 +390,7 @@ def test_latency_reports_retrieval_and_generation_separately(
     monkeypatch.setattr("time.perf_counter", lambda: next(clock))
     _install_providers(monkeypatch, _client(usage=_usage()), _collection())
 
-    result = pipeline.answer_question("How did the service recover?")
+    result = pipeline.answer_question("How did the service recover?", user="alice")
 
     assert result.retrieval_seconds == pytest.approx(0.5)
     assert result.generation_seconds == pytest.approx(1.5)
@@ -383,7 +404,7 @@ def test_abstention_without_generation_has_zero_cost_and_cautious_wording(
     collection.query.return_value = {"documents": [[]], "metadatas": [[]], "distances": [[]]}
     _install_providers(monkeypatch, _client(), collection)
 
-    result = pipeline.answer_question("What color was the server room?")
+    result = pipeline.answer_question("What color was the server room?", user="alice")
 
     assert result.cost_usd == 0.0
     assert result.generation_seconds == 0.0
@@ -416,7 +437,7 @@ def test_generation_retries_429_then_succeeds(monkeypatch: MonkeyPatch) -> None:
     )
     transport = _retrying_answer(monkeypatch, [_throttled()] * 3 + [ok], None)
 
-    result = pipeline.answer_question("How did the service recover?")
+    result = pipeline.answer_question("How did the service recover?", user="alice")
 
     assert not result.abstained
     assert transport.call_count == 4
@@ -426,7 +447,7 @@ def test_generation_gives_up_after_the_configured_retries(monkeypatch: MonkeyPat
     transport = _retrying_answer(monkeypatch, [_throttled()] * 10, "1")
 
     with pytest.raises(Exception, match="429|Rate|slow"):
-        pipeline.answer_question("How did the service recover?")
+        pipeline.answer_question("How did the service recover?", user="alice")
 
     assert transport.call_count == 2  # first attempt plus one retry
 
@@ -468,8 +489,8 @@ def test_hybrid_finds_an_exact_keyword_the_vector_ranking_misses(
 ) -> None:
     _hybrid_index(tmp_path, monkeypatch)
 
-    vector = pipeline.retrieve("zx9 timeout", "vector")
-    hybrid = pipeline.retrieve("zx9 timeout", "hybrid")
+    vector = pipeline.retrieve("zx9 timeout", "vector", user="alice")
+    hybrid = pipeline.retrieve("zx9 timeout", "hybrid", user="alice")
 
     assert len(vector) == len(hybrid) == pipeline.TOP_K
     assert "https://k.example/pm" not in [c.citation.source_url for c in vector]
@@ -481,7 +502,7 @@ def test_hybrid_refreshes_changed_chunks_without_a_count_change(
     tmp_path: Path, monkeypatch: MonkeyPatch, replace_id: bool
 ) -> None:
     _hybrid_index(tmp_path, monkeypatch)
-    assert pipeline.retrieve("zx9 timeout", "hybrid")[0].citation.title == "k"
+    assert pipeline.retrieve("zx9 timeout", "hybrid", user="alice")[0].citation.title == "k"
     collection = pipeline.open_collection()
     if replace_id:
         collection.delete(ids=["k"])
@@ -496,23 +517,24 @@ def test_hybrid_refreshes_changed_chunks_without_a_count_change(
         }],
     )
 
-    chunks = pipeline.retrieve("zx9 timeout", "hybrid")
+    chunks = pipeline.retrieve("zx9 timeout", "hybrid", user="alice")
 
-    vector = pipeline.retrieve("zx9 timeout", "vector")
+    vector = pipeline.retrieve("zx9 timeout", "vector", user="alice")
     assert [c.citation for c in chunks] == [c.citation for c in vector]
     assert all(c.citation.source_url != "https://k.example/pm" for c in chunks)
 
 
-def test_hybrid_ranking_is_repeatable_across_hash_seeds() -> None:
+def test_hybrid_ranking_is_repeatable_across_hash_seeds(tmp_path: Path) -> None:
     script = """
 import json
+import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import incident_rag.pipeline as pipeline
 
-with TemporaryDirectory() as directory:
-    pipeline.VECTOR_STORE_DIR = Path(directory) / "chroma"
+def main():
+    pipeline.VECTOR_STORE_DIR = Path(os.environ["TEST_CHROMA_DIR"])
+    pipeline.MANIFEST_PATH = Path(os.environ["TEST_MANIFEST_PATH"])
     pipeline.embed = lambda texts: [[1.0, 0.0] for text in texts]
     collection = pipeline.open_collection(create=True)
     counts = [(1, 1, 2), (2, 1, 1)]
@@ -528,13 +550,19 @@ with TemporaryDirectory() as directory:
     with patch.object(type(collection), "query", return_value={
         "ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]],
     }):
-        chunks = pipeline.retrieve("alpha beta gamma", "hybrid")
+        chunks = pipeline.retrieve("alpha beta gamma", "hybrid", user="alice")
     print(json.dumps([(c.citation.source_url, c.score) for c in chunks]))
+
+main()
 """
     outputs = [
         subprocess.run(
             [sys.executable, "-c", script],
-            env={**os.environ, "PYTHONHASHSEED": seed},
+            env={
+                **os.environ, "PYTHONHASHSEED": seed,
+                "TEST_CHROMA_DIR": str(tmp_path / f"chroma-{seed}"),
+                "TEST_MANIFEST_PATH": str(tmp_path / "manifest.json"),
+            },
             capture_output=True, text=True, check=True,
         ).stdout
         for seed in ("1", "2", "3", "11")
@@ -547,7 +575,7 @@ def test_hybrid_scores_are_fused_rank_scores_and_numbering_follows_retrieval_ord
 ) -> None:
     _hybrid_index(tmp_path, monkeypatch)
 
-    chunks = pipeline.retrieve("zx9 timeout", "hybrid")
+    chunks = pipeline.retrieve("zx9 timeout", "hybrid", user="alice")
 
     # a: vector rank 1 only; k: vector rank 6 and BM25 rank 1.
     expected = {"a": 1 / 61, "k": 1 / 66 + 1 / 61}
@@ -564,8 +592,8 @@ def test_hybrid_without_a_keyword_match_keeps_the_vector_order(
 ) -> None:
     _hybrid_index(tmp_path, monkeypatch)
 
-    hybrid = pipeline.retrieve("unseen words", "hybrid")
-    vector = pipeline.retrieve("unseen words", "vector")
+    hybrid = pipeline.retrieve("unseen words", "hybrid", user="alice")
+    vector = pipeline.retrieve("unseen words", "vector", user="alice")
 
     assert [c.citation.title for c in hybrid] == [c.citation.title for c in vector]
     assert hybrid[0].score == pytest.approx(1 / 61)
@@ -577,7 +605,7 @@ def test_answer_question_passes_the_mode_to_retrieval_and_marks_the_result(
     _hybrid_index(tmp_path, monkeypatch)
     monkeypatch.setattr(pipeline, "OpenAI", Mock(return_value=_client("Found [1].")))
 
-    result = pipeline.answer_question("zx9 timeout", mode="hybrid")
+    result = pipeline.answer_question("zx9 timeout", mode="hybrid", user="alice")
 
     assert result.retrieval_mode == "hybrid"
     assert result.citations[0].title == "k"

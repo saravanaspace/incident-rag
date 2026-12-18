@@ -1,6 +1,6 @@
 # Incident RAG Phase 3a: Per-document access control
 
-**Status:** Approved (2026-12-18); not yet implemented
+**Status:** Approved (2026-12-18); tickets 01–02 implemented; CLI/eval, UI and final acceptance pending
 **Triage:** ready-for-agent
 **Scope:** Phase 3 split. This spec covers per-document access controls only. Incremental indexing, PII handling and audit logging are not in scope and would need their own spec. Builds on the Phase 1 and Phase 2 specs; where this spec is silent, they still apply.
 
