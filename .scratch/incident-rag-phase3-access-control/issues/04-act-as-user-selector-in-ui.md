@@ -77,6 +77,29 @@ also cleared the displayed abstention and chunk panel without another model call
 The completed walkthrough recorded exactly two mock requests: Cloudflare evidence
 present for Alice and absent for Bob; no user made no generation request.
 
-This closes the UI simulation acceptance using real retrieval and mock generation,
-not live-provider answer-quality acceptance. The invalid real credential remains
-an environment limitation for any separate live-provider smoke test.
+At this point, this closed the UI simulation acceptance using real retrieval and
+mock generation, not live-provider answer-quality acceptance. The follow-up live
+smoke below later completed the end-to-end AC-6 check.
+
+### Follow-up live-provider smoke
+
+On 2026-12-18, retried the same question after the initial API-key failure:
+“How did the leap second affect Cloudflare's DNS?”
+
+- CLI as Alice returned a grounded answer citing the Cloudflare postmortem.
+- CLI as Bob returned the cautious abstention.
+- CLI with no user returned the cautious abstention with 0.00 seconds generation
+  and $0.000000 estimated cost.
+- In the live UI, Alice received a cited answer, Bob abstained without a
+  Cloudflare citation, and no user abstained before generation. The selector
+  change cleared the prior user's history.
+
+Headless Chromium screenshots from the live-provider UI run:
+[Alice](../../../docs/evidence/phase3-live-ask-alice.png),
+[Bob](../../../docs/evidence/phase3-live-ask-bob.png), and
+[no user](../../../docs/evidence/phase3-live-ask-no-user.png). The Alice
+answer and citation are visible; Bob's and no-user's screenshots show the
+cautious abstention. Retrieved chunks remained collapsed. The no-user outcome
+shows zero generation time and cost. This follow-up completes AC-6 with a
+live-provider UI walkthrough; the earlier mock walkthrough remains as separate
+wiring evidence, not a substitute for this smoke.

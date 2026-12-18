@@ -1,6 +1,6 @@
 # Incident RAG Phase 3a: Per-document access control
 
-**Status:** Approved (2026-12-18); tickets 01–05 implemented; acceptance reported in [phase3-access-control-acceptance.md](../../docs/evidence/phase3-access-control-acceptance.md): AC-1 to AC-5, AC-7, AC-8 passed, AC-6 partial (UI verified with real retrieval and local mock generation; live provider returned 401, no live smoke passed)
+**Status:** Approved (2026-12-18); tickets 01–05 implemented; acceptance reported in [phase3-access-control-acceptance.md](../../docs/evidence/phase3-access-control-acceptance.md): AC-1 to AC-8 passed, including live CLI and UI smoke checks for AC-6.
 **Triage:** ready-for-agent
 **Scope:** Phase 3 split. This spec covers per-document access controls only. Incremental indexing, PII handling and audit logging are not in scope and would need their own spec. Builds on the Phase 1 and Phase 2 specs; where this spec is silent, they still apply.
 
