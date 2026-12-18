@@ -29,6 +29,7 @@ class EvalResults:
     models: dict[str, str]
     eval_set_size: int | None
     modes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    user: str | None = None
 
     @property
     def complete(self) -> bool:
@@ -70,6 +71,7 @@ def parse_results(data: object, source: str = "results") -> EvalResults:
         models={str(k): str(v) for k, v in models.items()} if isinstance(models, dict) else {},
         eval_set_size=eval_set.get("size") if isinstance(eval_set, dict) else None,
         modes=modes,
+        user=_text(data.get("user")),
     )
 
 
