@@ -10,12 +10,12 @@ Example question: *How did the leap second affect Cloudflare's DNS?* The answer
 cites the Cloudflare postmortem by number; a question the corpus cannot answer,
 such as *What is the capital of France?*, gets an abstention instead.
 
-**Access-control rollout:** the shared pipeline now requires a permitted `user`
-to return evidence. The UI supports the simulation selector described below.
-CLI/eval user arguments are tracked in
-[ticket 03](.scratch/incident-rag-phase3-access-control/issues/03-cli-and-eval-user-argument.md);
-until it lands, those callers omit the user and see no evidence (Ask abstains).
-The command examples below describe the completed command integration.
+**Access control (breaking default):** every question is asked *as a user*. Pass
+`--user` (or set `INCIDENT_RAG_USER`); with no user nothing is accessible, so
+`make ask` gives the cautious abstention without a provider call. This follows
+from deny by default: a document is visible only to users listed in its manifest
+`allowed_users`. The user selector is a simulation for testing, **not
+authentication**. Details: [Shared-pipeline access control](#shared-pipeline-access-control).
 
 ## Contents
 
@@ -48,7 +48,7 @@ uv sync --group dev
 make test                        # offline: pytest + strict mypy; no API key, no provider calls
 cp .env.example .env             # then put your Groq key in OPENAI_API_KEY in .env (gitignored)
 make ingest                      # fetch, cache, chunk, embed and index the corpus; no API key
-make ask QUESTION="How did the leap second affect Cloudflare's DNS?"
+make ask QUESTION="How did the leap second affect Cloudflare's DNS?" ARGS="--user alice"
 make ui                          # Streamlit page with answer, sources, retrieved chunks
 ```
 
@@ -67,11 +67,11 @@ The last column says what a command needs beyond a checkout. "Key" is the Groq A
 | Command | What it does | Needs |
 | --- | --- | --- |
 | `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without re-embedding, changed sources are replaced, and sources removed from the manifest are deleted. | Network on first run (sources, embedding model); no key |
-| `make ask QUESTION="..." [ARGS=...]` | Answers one question and prints the answer and numbered sources, then latency (retrieval and generation separately) and an estimated cost. An abstention prints `Abstained: ...` with the same latency and cost line. `ARGS="--retrieval-mode vector"` selects the retrieval mode (default `hybrid`, or `RETRIEVAL_MODE`). Errors (no index, no credentials) print `error: ...` and exit 1. | Key and network; an ingested index |
-| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. A "Retrieval mode" selector (default `hybrid`, or `RETRIEVAL_MODE`) switches between vector and hybrid retrieval. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores (see [Retrieval modes](#retrieval-modes)). The "Eval results" tab shows the latest `make eval` record: one table with a column per retrieval mode (retrieval metrics with question counts, answer-level metrics, and judge scores labelled "approximate" with their denominators and judge cost) and a per-question table with misses marked. The generation and vector-store clients are reused across questions. | Key and network to ask; an ingested index |
+| `make ask QUESTION="..." [ARGS=...]` | Answers one question as a user: `ARGS="--user alice"` or `INCIDENT_RAG_USER` (a simulation, not authentication; with no user nothing is accessible and the answer is the cautious abstention, with no generation call). Prints the answer and numbered sources, then latency (retrieval and generation separately) and an estimated cost. An abstention prints `Abstained: ...` with the same latency and cost line. `ARGS="--retrieval-mode vector"` selects the retrieval mode (default `hybrid`, or `RETRIEVAL_MODE`). Errors (no index, no credentials) print `error: ...` and exit 1. | Key and network; an ingested index |
+| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. An "Act as user" selector (a simulation, not authentication; default `INCIDENT_RAG_USER` if listed, else no user, who sees nothing) controls which documents are visible, and switching user clears the display history. A "Retrieval mode" selector (default `hybrid`, or `RETRIEVAL_MODE`) switches between vector and hybrid retrieval. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores (see [Retrieval modes](#retrieval-modes)). The "Eval results" tab shows the latest `make eval` record: one table with a column per retrieval mode (retrieval metrics with question counts, answer-level metrics, and judge scores labelled "approximate" with their denominators and judge cost) and a per-question table with misses marked. The generation and vector-store clients are reused across questions. | Key and network to ask; an ingested index |
 | `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless 20–30 entries are valid. | Nothing (offline) |
 | `make discover-corpus` | Proposes new candidates from Dan Luu's list. | Network |
-| `make eval` | Validates the eval set, then runs **both retrieval modes** (`vector`, `hybrid`) over the same questions and prints them side by side: retrieval metrics (hit rate, MRR), then every question through the answer function one call at a time within the rate limits (abstention rate, false-abstention rate, latency, cost, failed calls) and the approximate judge scores. If both modes retrieve identical chunks in the same order for a question, its answer and judgement are reused (and count in both modes' cost and token totals). Writes `data/eval-latest.json` (a `modes` section per mode); exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation and judging for both modes (no API key needed); `ARGS=--fresh` discards saved progress and starts over; `ARGS="--modes vector"` runs one mode; `ARGS=--validate-only` only validates. The committed records are listed under [Evaluation results](#evaluation-results). | Key and network for the full run; none with `--retrieval-only` or `--validate-only`; an ingested index except for `--validate-only` |
+| `make eval` | Validates the eval set, then runs **both retrieval modes** (`vector`, `hybrid`) over the same questions and prints them side by side: retrieval metrics (hit rate, MRR), then every question through the answer function one call at a time within the rate limits (abstention rate, false-abstention rate, latency, cost, failed calls) and the approximate judge scores. If both modes retrieve identical chunks in the same order for a question, its answer and judgement are reused (and count in both modes' cost and token totals). Writes `data/eval-latest.json` (a `modes` section per mode); exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation and judging for both modes (no API key needed); `ARGS=--fresh` discards saved progress and starts over; `ARGS="--modes vector"` runs one mode; `ARGS=--validate-only` only validates. A scoring run needs a user (`ARGS="--user alice"` or `INCIDENT_RAG_USER`); the user is recorded in the results and the run fingerprint. The committed records are listed under [Evaluation results](#evaluation-results). | Key and network for the full run; none with `--retrieval-only` or `--validate-only`; an ingested index except for `--validate-only` |
 | `make test` | Runs pytest and strict mypy. Provider calls are mocked. | Nothing (offline) |
 | `make hooks` | Makes git run `make test` before every push (once per clone). | Nothing |
 
@@ -92,6 +92,7 @@ Set variables in `.env` (copy [`.env.example`](.env.example)) or in the environm
 | `JUDGE_INPUT_PRICE_PER_M` / `JUDGE_OUTPUT_PRICE_PER_M` | Judge prices, USD per million tokens (reported separately from answer cost) | `0.075` / `0.30` (default judge only) |
 | `OPENAI_INPUT_PRICE_PER_M` | USD per million input tokens, used for the cost estimate | `0.15` (default model only) |
 | `OPENAI_OUTPUT_PRICE_PER_M` | USD per million output tokens, used for the cost estimate | `0.60` (default model only) |
+| `INCIDENT_RAG_USER` | User for `ask`, `eval` and the UI default, matched exactly (case-sensitive); a simulation, not authentication. Unset means no user: nothing is accessible, `ask` abstains, and `eval` scoring runs refuse to start | none |
 | `RETRIEVAL_MODE` | Default retrieval mode for `ask` and `ui`: `vector` or `hybrid` (`make eval` always runs both unless `--modes` is given) | `hybrid` |
 | `EMBEDDING_MODEL` | Local [fastembed](https://github.com/qdrant/fastembed) embedding model | `BAAI/bge-small-en-v1.5` |
 
@@ -374,8 +375,8 @@ remains.
 ## Scaling further
 
 **None of this is built.** It is a sketch of the path beyond a local prototype,
-not a roadmap or a commitment. The Phase 3 stretch goals (incremental indexing,
-PII handling, access controls and an audit log) were not attempted; they are the
+not a roadmap or a commitment. The remaining Phase 3 stretch goals (incremental indexing,
+PII handling and an audit log) were not attempted; they are the
 natural next steps (see [Project status](#project-status-and-further-reading)).
 
 - **Corpus size** (not built): 26 documents fit in memory and a local index; a larger corpus would stress both.
@@ -431,14 +432,16 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
 
 1. `make ingest`, then run it again; the second run should report every
    document as unchanged.
-2. `make ask QUESTION="<question the corpus answers>"` should print an answer
+2. `make ask QUESTION="<question the corpus answers>" ARGS="--user alice"` should print an answer
    with numbered sources.
-3. `make ask QUESTION="What is the capital of France?"` should print
+3. `make ask QUESTION="What is the capital of France?" ARGS="--user alice"` should print
    `Abstained: ...`.
 4. `make ui`, ask two unrelated questions, and confirm each answer is
    independent of the earlier one.
-5. `make eval ARGS=--retrieval-only` prints both modes side by side; the
+5. `make eval ARGS="--retrieval-only --user alice"` prints both modes side by side; the
    "Eval results" tab shows the same rows.
+6. Access control: ask one question as three users (see
+   [verification](docs/agents/verification.md#access-control-smoke-check)).
 
 ## Project status and further reading
 
@@ -450,8 +453,13 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
   ([ticket 11](.scratch/incident-rag-phase2/issues/11-complete-two-mode-api-eval.md) stays open). Spec:
   [`.scratch/incident-rag-phase2/spec.md`](.scratch/incident-rag-phase2/spec.md);
   acceptance report: [`docs/evidence/phase2-acceptance.md`](docs/evidence/phase2-acceptance.md).
-- **Phase 3 (stretch goals): not attempted.** Incremental indexing, PII handling,
-  access controls and an audit log were optional and were never specified or built.
+- **Phase 3 (stretch goals): per-document access control implemented; acceptance
+  partial.** Access control (Phase 3a) is built and its criteria are reported in
+  [`docs/evidence/phase3-access-control-acceptance.md`](docs/evidence/phase3-access-control-acceptance.md);
+  the live-provider check did not pass (provider key returned 401), so the UI was verified
+  with real local retrieval and a local mock generator. Spec:
+  [`.scratch/incident-rag-phase3-access-control/spec.md`](.scratch/incident-rag-phase3-access-control/spec.md).
+  Incremental indexing, PII handling and an audit log were not specified or built.
 - **Phase 4 (this write-up): implemented, pending review.** The README rewrite, with no change to
   application behaviour; acceptance report: [`docs/evidence/phase4-acceptance.md`](docs/evidence/phase4-acceptance.md). Spec: [`.scratch/incident-rag-phase4/spec.md`](.scratch/incident-rag-phase4/spec.md).
 
