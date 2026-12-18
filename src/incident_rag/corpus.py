@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlparse
 
 from incident_rag.paths import PROJECT_ROOT
@@ -51,6 +52,7 @@ class CandidateDocument:
     content_sha256: str
     discovery_url: str | None = None
     fetch_url: str | None = None
+    allowed_users: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -128,6 +130,11 @@ def find_problems(candidate: CandidateDocument) -> tuple[str, ...]:
         problems.append("missing or invalid retrieved_at")
     if not _is_sha256(candidate.content_sha256):
         problems.append("missing or invalid content_sha256")
+    users: object = candidate.allowed_users
+    if not isinstance(users, tuple) or not all(
+        isinstance(user, str) and user.strip() for user in users
+    ):
+        problems.append("allowed_users must be a list of non-empty strings")
     return tuple(problems)
 
 
@@ -174,6 +181,15 @@ def _candidate_from_json(raw: object) -> CandidateDocument:
             raise ValueError(f"{key} must be a boolean")
         return value
 
+    def users() -> tuple[str, ...]:
+        # A malformed value is kept as-is so find_problems rejects it, never treated as empty.
+        value: object = data.get("allowed_users")
+        if value is None:
+            return ()
+        if isinstance(value, list):
+            return tuple(value)
+        return cast(tuple[str, ...], value)
+
     return CandidateDocument(
         title=text("title"),
         company=text("company"),
@@ -189,6 +205,7 @@ def _candidate_from_json(raw: object) -> CandidateDocument:
         content_sha256=text("content_sha256"),
         discovery_url=optional_text("discovery_url"),
         fetch_url=optional_text("fetch_url"),
+        allowed_users=users(),
     )
 
 
@@ -215,6 +232,7 @@ def save_manifest(candidates: Sequence[CandidateDocument], path: Path) -> None:
             "content_sha256": candidate.content_sha256,
             "discovery_url": candidate.discovery_url,
             "fetch_url": candidate.fetch_url,
+            "allowed_users": list(candidate.allowed_users),
         }
         for candidate in candidates
     ]

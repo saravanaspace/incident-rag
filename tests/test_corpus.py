@@ -171,3 +171,49 @@ def test_invalid_manifest_shape_has_an_explicit_error(tmp_path: Path, data: obje
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="manifest"):
         corpus.load_manifest(path)
+
+
+def _load_one(tmp_path: Path, **extra: object) -> corpus.CandidateDocument:
+    path = _write(tmp_path / "manifest.json", [LICENSED])
+    data = json.loads(path.read_text())
+    data["candidates"][0].pop("allowed_users", None)
+    data["candidates"][0].update(extra)
+    path.write_text(json.dumps(data))
+    return corpus.load_manifest(path)[0]
+
+
+def test_allowed_users_load_as_a_tuple_and_round_trip(tmp_path: Path) -> None:
+    document = replace(LICENSED, allowed_users=("alice", "bob"))
+    path = _write(tmp_path / "manifest.json", [document])
+    assert corpus.load_manifest(path) == [document]
+    assert json.loads(path.read_text())["candidates"][0]["allowed_users"] == ["alice", "bob"]
+    assert corpus.find_problems(document) == ()
+
+
+@pytest.mark.parametrize("extra", [{}, {"allowed_users": None}, {"allowed_users": []}])
+def test_missing_null_or_empty_allowed_users_load_as_nobody(
+    tmp_path: Path, extra: dict[str, object]
+) -> None:
+    document = _load_one(tmp_path, **extra)
+    assert document.allowed_users == ()
+    assert corpus.find_problems(document) == ()
+
+
+@pytest.mark.parametrize(
+    "value", ["alice", 7, {"alice": True}, [""], [" "], ["alice", 3], ["alice", None], [["a"]]]
+)
+def test_malformed_allowed_users_fail_validation(tmp_path: Path, value: object) -> None:
+    document = _load_one(tmp_path, allowed_users=value)
+    assert "allowed_users must be a list of non-empty strings" in corpus.find_problems(document)
+    assert corpus.evaluate_corpus([document]).rejected
+
+
+def test_committed_manifest_gives_alice_everything_and_bob_all_but_three() -> None:
+    documents = corpus.load_manifest()
+    assert all("alice" in document.allowed_users for document in documents)
+    alice_only = [d.title for d in documents if "bob" not in d.allowed_users]
+    assert sorted(alice_only) == [
+        "How and why the leap second affected Cloudflare DNS",
+        'Incident Report: November 8, 2021 - Jobs stuck in a "not running" state',
+        "Summary of the Amazon EC2, Amazon EBS, and Amazon RDS Service Event in the EU West Region",
+    ]
