@@ -1,5 +1,6 @@
 import json
 from collections import Counter
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
@@ -229,7 +230,7 @@ def test_main_retrieval_only_runs_without_generation_key(
     monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
 
     code = evalset.main(
-        ["--retrieval-only", "--path", str(_synthetic_set(tmp_path))],
+        ["--retrieval-only", "--user", "alice", "--path", str(_synthetic_set(tmp_path))],
         known_sources=set(SRC.values()),
     )
 
@@ -408,7 +409,7 @@ def test_plain_main_runs_the_answer_level_pass_and_exits_nonzero_when_incomplete
 ) -> None:
     import incident_rag.pipeline as pipeline
 
-    def answer(question: str, mode: str = "vector") -> Any:
+    def answer(question: str, mode: str = "vector", user: str | None = None) -> Any:
         if question == "near c":
             raise RuntimeError("provider down")
         return _answer(False)
@@ -420,7 +421,10 @@ def test_plain_main_runs_the_answer_level_pass_and_exits_nonzero_when_incomplete
     monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
     monkeypatch.setattr(evalset, "PROGRESS_PATH", tmp_path / "progress.json")
 
-    code = evalset.main(["--path", str(_synthetic_set(tmp_path))], known_sources=set(SRC.values()))
+    code = evalset.main(
+        ["--user", "alice", "--path", str(_synthetic_set(tmp_path))],
+        known_sources=set(SRC.values()),
+    )
 
     out = capsys.readouterr().out
     assert code == 2
@@ -744,3 +748,70 @@ def test_question_comparison_normalises_missing_mode_results(tmp_path: Path) -> 
     ]
     report = evalset.format_comparison_report(results)
     assert "factual" in report and "unanswerable" in report
+
+
+# --- user argument -------------------------------------------------------
+
+
+def test_main_rejects_a_scoring_run_without_a_user_but_validates_without_one(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
+    monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
+    path = str(_synthetic_set(tmp_path))
+    known = set(SRC.values())
+
+    for extra in ([], ["--retrieval-only"]):
+        assert evalset.main(["--path", path, *extra], known_sources=known) == 1
+        assert "--user" in capsys.readouterr().err
+    assert not (tmp_path / "latest.json").exists()
+    assert evalset.main(["--path", path, "--validate-only"], known_sources=known) == 0
+
+
+def test_retrieval_only_records_the_user_from_option_or_environment(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
+    path = str(_synthetic_set(tmp_path))
+    known = set(SRC.values())
+
+    monkeypatch.setenv("INCIDENT_RAG_USER", "alice")
+    assert evalset.main(["--retrieval-only", "--path", path], known_sources=known) == 0
+    assert json.loads((tmp_path / "latest.json").read_text())["user"] == "alice"
+    assert evalset.main(["--retrieval-only", "--user", "bob", "--path", path], known_sources=known) == 0
+    saved = json.loads((tmp_path / "latest.json").read_text())
+    assert saved["user"] == "bob"
+    assert all(not r["hit"] for m in saved["modes"].values() for r in m["questions"])
+
+
+def test_run_user_is_recorded_and_separates_resumable_progress(tmp_path: Path, index: None) -> None:
+    results, calls, _ = _run(tmp_path, {}, progress=True)
+    assert results["user"] == "alice" and len(calls) == 5
+
+    assert _run(tmp_path, {}, progress=True)[1] == []
+    other = evalset._run_configuration(_synthetic_set(tmp_path), ("vector",), "bob")
+    same = evalset._run_configuration(_synthetic_set(tmp_path), ("vector",), "alice")
+    from incident_rag.eval_progress import fingerprint
+    assert fingerprint(other) != fingerprint(same)
+
+
+def test_permission_edit_changes_the_run_fingerprint(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = evalset._manifest_hash()
+    edited = [replace(d, allowed_users=("zed",)) for d in load_manifest()]
+    monkeypatch.setattr(evalset, "load_manifest", lambda: edited)
+    assert evalset._manifest_hash() != before
+
+
+def test_main_warns_with_ids_only_when_the_user_cannot_see_expected_sources(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
+    evalset.main(
+        ["--retrieval-only", "--user", "bob", "--path", str(_synthetic_set(tmp_path))],
+        known_sources=set(SRC.values()),
+    )
+    err = capsys.readouterr().err
+    assert "f1" in err and "cannot access" in err
+    assert not any(url in err for url in SRC.values())

@@ -28,7 +28,7 @@ def test_cli_prints_answer_and_numbered_citations(
 
     assert cli.main(["How did it recover?"]) == 0
 
-    answer.assert_called_once_with("How did it recover?", mode="hybrid")
+    answer.assert_called_once_with("How did it recover?", mode="hybrid", user=None)
     out = capsys.readouterr().out
     assert "Answer: Failover restored service [1]." in out
     assert "[1] Database Outage — Example Co (https://example.com/pm)" in out
@@ -42,17 +42,35 @@ def test_cli_selects_the_retrieval_mode_by_option_or_environment(
     answer = Mock(return_value=ANSWERED)
     monkeypatch.setattr(cli, "answer_question", answer)
     monkeypatch.delenv("RETRIEVAL_MODE", raising=False)
+    monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
 
     assert cli.main(["Q?", "--retrieval-mode", "hybrid"]) == 0
-    answer.assert_called_with("Q?", mode="hybrid")
+    answer.assert_called_with("Q?", mode="hybrid", user=None)
 
     assert cli.main(["Q?"]) == 0
-    answer.assert_called_with("Q?", mode="hybrid")
+    answer.assert_called_with("Q?", mode="hybrid", user=None)
     monkeypatch.setenv("RETRIEVAL_MODE", "vector")
     assert cli.main(["Q?"]) == 0
-    answer.assert_called_with("Q?", mode="vector")
+    answer.assert_called_with("Q?", mode="vector", user=None)
     assert cli.main(["Q?", "--retrieval-mode", "vector"]) == 0
-    answer.assert_called_with("Q?", mode="vector")
+    answer.assert_called_with("Q?", mode="vector", user=None)
+
+
+def test_cli_forwards_the_user_by_option_or_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer = Mock(return_value=ANSWERED)
+    monkeypatch.setattr(cli, "answer_question", answer)
+    monkeypatch.delenv("RETRIEVAL_MODE", raising=False)
+    monkeypatch.setenv("INCIDENT_RAG_USER", "alice")
+
+    assert cli.main(["Q?"]) == 0
+    assert answer.call_args.kwargs["user"] == "alice"
+    assert cli.main(["Q?", "--user", "bob"]) == 0
+    assert answer.call_args.kwargs["user"] == "bob"
+    monkeypatch.delenv("INCIDENT_RAG_USER")
+    assert cli.main(["Q?"]) == 0
+    assert answer.call_args.kwargs["user"] is None
 
 
 def test_cli_rejects_an_unknown_retrieval_mode(capsys: pytest.CaptureFixture[str]) -> None:
@@ -249,6 +267,17 @@ def test_ui_eval_tab_shows_both_modes_misses_partial_and_approximate_label(
         "metric": "judge.correctness (approximate)", "vector": "1.500", "hybrid": "1.500"
     } in tables[0]
     assert tables[-1] == [{"id": "q1", "category": "factual", "vector": "MISS", "hybrid": "hit (rank 1)"}]
+
+
+def test_ui_eval_tab_shows_the_recorded_run_user_only_when_present(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    results = tmp_path / "r.json"
+    results.write_text(json.dumps({"status": "complete", "user": "alice", "modes": {"vector": _body(True)}}))
+    assert any("alice" in c.value for c in _eval_app(monkeypatch, results).caption)
+
+    results.write_text(json.dumps({"status": "complete", "modes": {"vector": _body(True)}}))
+    assert not any("Run as user" in c.value for c in _eval_app(monkeypatch, results).caption)
 
 
 def _mode_body(hit_rate: float, abstention: float, correctness: float) -> dict[str, object]:

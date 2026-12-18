@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 
@@ -34,9 +35,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=RETRIEVAL_MODES,
         help="retrieval mode (default: $RETRIEVAL_MODE, else hybrid)",
     )
+    parser.add_argument(
+        "--user",
+        default=os.getenv("INCIDENT_RAG_USER") or None,
+        help="user to act as (default: $INCIDENT_RAG_USER, else no user, who sees nothing)",
+    )
     args = parser.parse_args(argv)
     try:
-        result = answer_question(args.question, mode=args.retrieval_mode or retrieval_mode())
+        result = answer_question(
+            args.question, mode=args.retrieval_mode or retrieval_mode(), user=args.user
+        )
     except (ValueError, RuntimeError, OpenAIError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

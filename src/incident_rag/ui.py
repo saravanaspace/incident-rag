@@ -62,6 +62,8 @@ def render_eval_results() -> None:
         f"{results.kind or 'unknown kind'} · "
         f"eval set size: {results.eval_set_size if results.eval_set_size is not None else 'unknown'}"
     )
+    if results.user:
+        st.caption(f"Run as user: {results.user}")
     if results.models:
         st.caption("Models: " + ", ".join(f"{k}: {v}" for k, v in results.models.items()))
     st.caption(f"Judge-based numbers are {eval_results.APPROXIMATE}, not ground truth.")
