@@ -127,7 +127,7 @@ def load_eval_set(
 
 def inaccessible_question_ids(questions: Sequence[EvalQuestion], user: str) -> list[str]:
     """IDs of questions whose expected sources the user cannot see; never titles or content."""
-    permitted = pipeline._permitted_source_urls(user)
+    permitted = pipeline.permitted_source_urls(user)
     return [q.id for q in questions if any(s not in permitted for s in q.expected_sources)]
 
 

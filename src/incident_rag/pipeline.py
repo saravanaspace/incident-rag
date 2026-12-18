@@ -416,7 +416,7 @@ def retrieval_mode() -> str:
     return mode
 
 
-def _permitted_source_urls(user: str | None) -> set[str]:
+def permitted_source_urls(user: str | None) -> set[str]:
     try:
         report = evaluate_corpus(load_manifest(MANIFEST_PATH))
     except (OSError, ValueError):
@@ -445,7 +445,7 @@ def retrieve(
     """
     if mode not in RETRIEVAL_MODES:
         raise ValueError(f"unknown retrieval mode {mode!r}; expected one of {RETRIEVAL_MODES}")
-    source_urls = _permitted_source_urls(user)
+    source_urls = permitted_source_urls(user)
     if not source_urls:
         return []
     collection = open_collection()
