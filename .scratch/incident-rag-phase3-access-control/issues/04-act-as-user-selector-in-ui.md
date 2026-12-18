@@ -32,9 +32,9 @@ the temporary mock server script was removed.
 ### Manual evidence — real retrieval, local mock generation
 
 The first attempt using the configured real API key returned `401 - Invalid API
-Key` for Alice and Bob. **No live-provider smoke test passed.** The user explicitly
-approved a replacement walkthrough using a local mock generator; the screenshots
-below replace the earlier provider-error captures.
+Key` for Alice and Bob. **No live-provider smoke test passed.** To avoid another
+external call with the invalid key, the walkthrough used a local-only mock
+generator; the screenshots below replace the earlier provider-error captures.
 
 On 2026-12-18, removed this worktree's `.env` symlink and started `make ui` on port
 8514 with `OPENAI_API_KEY=dummy`,
