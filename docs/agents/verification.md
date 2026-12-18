@@ -26,11 +26,11 @@ Run it for a change that touches retrieval, the pipeline, the manifest `allowed_
 ```sh
 Q="How did the leap second affect Cloudflare's DNS?"
 make ask QUESTION="$Q" ARGS="--user alice"   # permitted: cited answer including the Cloudflare source
-make ask QUESTION="$Q" ARGS="--user bob"     # other user: Cloudflare source not retrievable or cited; cautious abstention
+make ask QUESTION="$Q" ARGS="--user bob"     # restricted best match: generic "Access denied."
 make ask QUESTION="$Q"                       # no user (INCIDENT_RAG_USER unset): Abstained, no provider call, $0
 ```
 
-Distinguish the outcomes: alice's evidence includes the restricted document; bob's retrieval and prompt never contain it, so a grounded answer is impossible and the result is an abstention (a provider that ignores the prompt must still not cite it); no user abstains before embedding or generation. In `make ui`, repeat with "Act as user" and confirm that switching user clears the history. The selector is a simulation, not authentication. With a live key this is a live smoke; with a failing key, record that honestly and say what was mocked, as in the [Phase 3a acceptance report](../evidence/phase3-access-control-acceptance.md).
+Distinguish the outcomes: alice's evidence includes the restricted document; bob gets the generic denial when that restricted source is the stronger vector match. The denied-source probe returns distances only; restricted text, title and URL do not enter returned chunks, the prompt, or the message, and generation is skipped. No user abstains before embedding or generation. In `make ui`, repeat with "Act as user" and confirm that switching user clears the history. The selector is a simulation, not authentication. With a live key this is a live smoke; with a failing key, record that honestly and say what was mocked, as in the [Phase 3a acceptance report](../evidence/phase3-access-control-acceptance.md).
 
 The full `make eval` is slow and may exceed one day's free-tier token budget; record honestly whether it completed (an incomplete run exits 2) rather than claiming it did. For UI screenshots, a headless Chromium driven by Playwright against `make ui` works (the server needs `.env`, so start it through `make`); the empty state needs `data/eval-latest.json` moved aside, then restored.
 

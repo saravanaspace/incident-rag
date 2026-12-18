@@ -142,6 +142,18 @@ def _distinct_sources(chunks: Sequence[pipeline.RetrievedChunk]) -> list[str]:
     return list(dict.fromkeys(c.citation.source_url for c in chunks))
 
 
+def _retrieve_for_eval(
+    retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]],
+    question: str,
+    mode: str,
+) -> list[pipeline.RetrievedChunk]:
+    """Treat explicit access denial as an empty result in retrieval metrics."""
+    try:
+        return list(retrieve(question, mode))
+    except pipeline.AccessDeniedError:
+        return []
+
+
 def _mean(values: Sequence[float]) -> float | None:
     return sum(values) / len(values) if values else None
 
@@ -190,7 +202,7 @@ def run_retrieval_eval(
     rows: list[dict[str, Any]] = []
     unanswerable: list[dict[str, Any]] = []
     for question in questions:
-        sources = _distinct_sources(retrieve(question.question, mode))
+        sources = _distinct_sources(_retrieve_for_eval(retrieve, question.question, mode))
         if question.category is Category.UNANSWERABLE:
             unanswerable.append({"id": question.id, "retrieved_sources": sources})
             continue
@@ -485,7 +497,7 @@ def run_answer_eval(
         if saved is not None:
             chunks = [eval_progress.chunk_from_dict(c) for c in saved["chunks"]]
         else:
-            chunks = list(retrieve(text, retrieval_mode))
+            chunks = _retrieve_for_eval(retrieve, text, retrieval_mode)
             store.put(
                 retrieval_mode,
                 "retrieval",

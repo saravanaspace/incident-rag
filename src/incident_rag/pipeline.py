@@ -44,6 +44,7 @@ ABSTENTION_MESSAGE = (
     "I couldn't find this in the corpus. The retrieved postmortems do not support "
     "an answer; that does not mean the incident does not exist."
 )
+ACCESS_DENIED_MESSAGE = "Access denied."
 # USD per million tokens for DEFAULT_GENERATION_MODEL; Groq price list, checked 2026-11-30.
 DEFAULT_INPUT_PRICE_PER_M = 0.15
 DEFAULT_OUTPUT_PRICE_PER_M = 0.60
@@ -64,6 +65,10 @@ class IndexNotReadyError(RuntimeError):
 
 class AccessManifestError(RuntimeError):
     """The access manifest cannot be read or validated; retrieval is denied."""
+
+
+class AccessDeniedError(RuntimeError):
+    """The user's permitted view does not include material relevant to the question."""
 
 
 @dataclass(frozen=True)
@@ -416,7 +421,7 @@ def retrieval_mode() -> str:
     return mode
 
 
-def permitted_source_urls(user: str | None) -> set[str]:
+def _source_urls_for_user(user: str | None) -> tuple[set[str], set[str]]:
     try:
         report = evaluate_corpus(load_manifest(MANIFEST_PATH))
     except (OSError, ValueError):
@@ -428,11 +433,42 @@ def permitted_source_urls(user: str | None) -> set[str]:
             "Invalid allowed_users in the access manifest; retrieval denied."
         )
     rejected_urls = {candidate.source_url for candidate, _ in report.rejected}
-    return {
-        candidate.source_url for candidate in report.approved_documents
-        if user is not None and user in candidate.allowed_users
-        and candidate.source_url not in rejected_urls
+    documents = [
+        candidate
+        for candidate in report.approved_documents
+        if candidate.source_url not in rejected_urls
+    ]
+    active_user = user or None
+    permitted = {
+        candidate.source_url
+        for candidate in documents
+        if active_user is not None and active_user in candidate.allowed_users
     }
+    denied = (
+        {candidate.source_url for candidate in documents} - permitted
+        if active_user is not None
+        else set()
+    )
+    return permitted, denied
+
+
+def permitted_source_urls(user: str | None) -> set[str]:
+    return _source_urls_for_user(user)[0]
+
+
+def _best_denied_vector_score(
+    collection: Collection, embedding: list[float], denied_source_urls: set[str]
+) -> float | None:
+    if not denied_source_urls:
+        return None
+    result = collection.query(
+        query_embeddings=[cast(Sequence[float], embedding)],
+        n_results=1,
+        where=cast(Where, {"source_url": {"$in": sorted(denied_source_urls)}}),
+        include=["distances"],
+    )
+    distances = _first_result_row(result["distances"])
+    return 1.0 - cast(float, distances[0]) if distances else None
 
 
 def retrieve(
@@ -441,24 +477,33 @@ def retrieve(
     """Return the user's top `TOP_K` permitted chunks, reading access on every call.
 
     In `hybrid` mode the score is a reciprocal-rank-fusion score, not a cosine similarity.
-    No user means no access; an unreadable or malformed manifest raises AccessManifestError.
+    No user means no access; restricted best matches raise AccessDeniedError. An unreadable
+    or malformed manifest raises AccessManifestError.
     """
     if mode not in RETRIEVAL_MODES:
         raise ValueError(f"unknown retrieval mode {mode!r}; expected one of {RETRIEVAL_MODES}")
-    source_urls = permitted_source_urls(user)
+    source_urls, denied_source_urls = _source_urls_for_user(user)
     if not source_urls:
+        if user and denied_source_urls:
+            raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
         return []
     collection = open_collection()
     count = collection.count()
     if count == 0:
         raise IndexNotReadyError("The local index is empty; run `make ingest` first.")
     embedding = embed([question])[0]
+    pool = TOP_K if mode == "vector" else min(CANDIDATE_POOL, count)
+    vector_candidates = _vector_candidates(collection, embedding, pool, source_urls)
+    denied_score = _best_denied_vector_score(collection, embedding, denied_source_urls)
+    if denied_score is not None and (
+        not vector_candidates or denied_score > vector_candidates[0].score
+    ):
+        raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
     if mode == "vector":
-        return _to_chunks(_vector_candidates(collection, embedding, TOP_K, source_urls))
-    pool = min(CANDIDATE_POOL, count)
+        return _to_chunks(vector_candidates)
     fused = _fuse(
         [
-            _vector_candidates(collection, embedding, pool, source_urls),
+            vector_candidates,
             _keyword_index(collection).for_sources(source_urls).top(question, pool),
         ]
     )

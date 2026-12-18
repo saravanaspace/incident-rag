@@ -34,7 +34,13 @@ def access_index(tmp_path: Path, monkeypatch: MonkeyPatch) -> tuple[Path, Mock]:
     manifest.write_text(json.dumps({"candidates": entries}), encoding="utf-8")
     monkeypatch.setattr(pipeline, "MANIFEST_PATH", manifest, raising=False)
     monkeypatch.setattr(pipeline, "VECTOR_STORE_DIR", tmp_path / "chroma")
-    monkeypatch.setattr(pipeline, "embed", lambda texts: [[1.0, 0.0] for _ in texts])
+    monkeypatch.setattr(
+        pipeline,
+        "embed",
+        lambda texts: [
+            [0.0, 1.0] if "public" in text.lower() else [1.0, 0.0] for text in texts
+        ],
+    )
     collection = pipeline.open_collection(create=True)
     # More restricted best matches than either candidate pool or top-k.
     rows = [
@@ -68,13 +74,14 @@ def access_index(tmp_path: Path, monkeypatch: MonkeyPatch) -> tuple[Path, Mock]:
 
 @pytest.mark.parametrize("mode", pipeline.RETRIEVAL_MODES)
 @pytest.mark.parametrize("user", ["alice", "bob"])
-def test_access_bounds_retrieval_citations_prompt_and_answer_before_ranking(
+def test_access_bounds_retrieved_chunks_citations_prompt_and_answer(
     access_index: tuple[Path, Mock], mode: str, user: str
 ) -> None:
     _, client = access_index
 
-    chunks = pipeline.retrieve("ZX9 timeout", mode, user=user)
-    result = pipeline.answer_question("ZX9 timeout", mode, user=user)
+    question = "ZX9 timeout" if user == "alice" else "public recovery procedure"
+    chunks = pipeline.retrieve(question, mode, user=user)
+    result = pipeline.answer_question(question, mode, user=user)
 
     assert len(chunks) == len(result.retrieved_chunks) == pipeline.TOP_K
     assert not result.abstained
@@ -92,6 +99,28 @@ def test_access_bounds_retrieval_citations_prompt_and_answer_before_ranking(
             assert RESTRICTED_URL not in visible
             assert RESTRICTED_TEXT not in visible
         assert "public recovery" in result.answer
+
+
+@pytest.mark.parametrize("mode", pipeline.RETRIEVAL_MODES)
+def test_restricted_best_match_returns_generic_access_denial_without_generation(
+    access_index: tuple[Path, Mock], mode: str
+) -> None:
+    _, client = access_index
+
+    with pytest.raises(pipeline.AccessDeniedError, match="Access denied") as error:
+        pipeline.answer_question("ZX9 timeout", mode=mode, user="bob")
+
+    assert RESTRICTED_URL not in str(error.value)
+    assert RESTRICTED_TEXT not in str(error.value)
+    client.chat.completions.create.assert_not_called()
+
+
+def test_denied_vector_probe_requests_only_distances() -> None:
+    collection = Mock()
+    collection.query.return_value = {"distances": [[0.1]]}
+
+    assert pipeline._best_denied_vector_score(collection, [1.0, 0.0], {RESTRICTED_URL}) == 0.9
+    assert collection.query.call_args.kwargs["include"] == ["distances"]
 
 
 @pytest.mark.parametrize("mode", pipeline.RETRIEVAL_MODES)
@@ -130,7 +159,7 @@ def test_invalid_access_manifest_fails_closed_even_after_a_successful_query(
 
 @pytest.mark.parametrize("mode", pipeline.RETRIEVAL_MODES)
 @pytest.mark.parametrize("user", [None, "", "unknown", "Alice"])
-def test_no_user_or_no_access_abstains_without_embedding_or_generation(
+def test_no_user_abstains_and_no_access_is_denied_without_embedding_or_generation(
     access_index: tuple[Path, Mock], monkeypatch: MonkeyPatch, mode: str, user: str | None
 ) -> None:
     _, client = access_index
@@ -139,17 +168,20 @@ def test_no_user_or_no_access_abstains_without_embedding_or_generation(
     vector_store = Mock(side_effect=AssertionError("vector store must not be opened"))
     monkeypatch.setattr(pipeline, "PersistentClient", vector_store)
 
-    assert pipeline.retrieve("ZX9 timeout", mode, user=user) == []
-    result = pipeline.answer_question("ZX9 timeout", mode, user=user)
-    if user is None:
-        assert pipeline.retrieve("ZX9 timeout", mode) == []
-        assert pipeline.answer_question("ZX9 timeout", mode).answer == pipeline.ABSTENTION_MESSAGE
+    if user in (None, ""):
+        assert pipeline.retrieve("ZX9 timeout", mode, user=user) == []
+        result = pipeline.answer_question("ZX9 timeout", mode, user=user)
+        assert result.abstained
+        assert result.answer == pipeline.ABSTENTION_MESSAGE
+        assert result.citations == []
+        assert result.retrieved_chunks == []
+        assert result.cost_usd == result.generation_seconds == 0
+    else:
+        with pytest.raises(pipeline.AccessDeniedError, match="Access denied"):
+            pipeline.retrieve("ZX9 timeout", mode, user=user)
+        with pytest.raises(pipeline.AccessDeniedError, match="Access denied"):
+            pipeline.answer_question("ZX9 timeout", mode, user=user)
 
-    assert result.abstained
-    assert result.answer == pipeline.ABSTENTION_MESSAGE
-    assert result.citations == []
-    assert result.retrieved_chunks == []
-    assert result.cost_usd == result.generation_seconds == 0
     embedding.assert_not_called()
     vector_store.assert_not_called()
     client.chat.completions.create.assert_not_called()
@@ -167,13 +199,10 @@ def test_missing_null_or_empty_acl_denies_everyone(
         del entry["allowed_users"]
     manifest.write_text(json.dumps({"candidates": [entry]}), encoding="utf-8")
 
-    assert pipeline.retrieve("ZX9 timeout", mode, user="alice") == []
-    result = pipeline.answer_question("ZX9 timeout", mode, user="alice")
-
-    assert result.abstained
-    assert result.answer == pipeline.ABSTENTION_MESSAGE
-    assert result.citations == []
-    assert result.retrieved_chunks == []
+    with pytest.raises(pipeline.AccessDeniedError, match="Access denied"):
+        pipeline.retrieve("ZX9 timeout", mode, user="alice")
+    with pytest.raises(pipeline.AccessDeniedError, match="Access denied"):
+        pipeline.answer_question("ZX9 timeout", mode, user="alice")
     client.chat.completions.create.assert_not_called()
 
 
@@ -184,7 +213,7 @@ def test_acl_edits_grant_and_revoke_access_on_the_next_question_without_reingest
     manifest, _ = access_index
     assert all(
         chunk.citation.source_url != RESTRICTED_URL
-        for chunk in pipeline.retrieve("ZX9 timeout", mode, user="bob")
+        for chunk in pipeline.retrieve("public recovery procedure", mode, user="bob")
     )
     data = json.loads(manifest.read_text(encoding="utf-8"))
     data["candidates"][0]["allowed_users"].append("bob")
@@ -200,12 +229,10 @@ def test_acl_edits_grant_and_revoke_access_on_the_next_question_without_reingest
         entry["allowed_users"] = []
     manifest.write_text(json.dumps(data), encoding="utf-8")
 
-    assert pipeline.retrieve("ZX9 timeout", mode, user="bob") == []
-    revoked = pipeline.answer_question("ZX9 timeout", mode, user="bob")
-    assert revoked.abstained
-    assert revoked.answer == pipeline.ABSTENTION_MESSAGE
-    assert revoked.citations == []
-    assert revoked.retrieved_chunks == []
+    with pytest.raises(pipeline.AccessDeniedError, match="Access denied"):
+        pipeline.retrieve("ZX9 timeout", mode, user="bob")
+    with pytest.raises(pipeline.AccessDeniedError, match="Access denied"):
+        pipeline.answer_question("ZX9 timeout", mode, user="bob")
 
 
 @pytest.mark.parametrize("mode", pipeline.RETRIEVAL_MODES)
@@ -236,7 +263,7 @@ def test_non_manifest_or_rejected_sources_are_not_retrievable(
 
 @pytest.mark.parametrize("restricted_text", ["beta beta secret", "beta beta " + "secret " * 200])
 def test_hybrid_keyword_statistics_depend_only_on_permitted_chunks(
-    access_index: tuple[Path, Mock], restricted_text: str
+    access_index: tuple[Path, Mock], monkeypatch: MonkeyPatch, restricted_text: str
 ) -> None:
     manifest, _ = access_index
     urls = sorted(PUBLIC_URLS)[:2]
@@ -261,7 +288,7 @@ def test_hybrid_keyword_statistics_depend_only_on_permitted_chunks(
     collection.update(
         ids=restricted_ids,
         documents=[restricted_text] * len(restricted_ids),
-        embeddings=cast(Any, [[1.0, 0.0]] * len(restricted_ids)),
+        embeddings=cast(Any, [[0.0, 1.0]] * len(restricted_ids)),
     )
 
     with_restricted = pipeline.retrieve("alpha beta", "hybrid", user="bob")

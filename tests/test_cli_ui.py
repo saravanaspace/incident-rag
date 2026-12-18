@@ -115,6 +115,24 @@ def test_cli_reports_pipeline_errors_without_a_traceback(
     assert "make ingest" in capsys.readouterr().err
 
 
+def test_cli_reports_generic_access_denial_without_document_details(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "load_manifest_users", Mock(return_value=["alice", "bob"]))
+    monkeypatch.setattr(
+        cli,
+        "answer_question",
+        Mock(side_effect=pipeline.AccessDeniedError(pipeline.ACCESS_DENIED_MESSAGE)),
+    )
+
+    assert cli.main(["Cloudflare question", "--user", "bob"]) == 1
+
+    error = capsys.readouterr().err
+    assert error.strip() == "error: Access denied."
+    assert "Cloudflare" not in error
+    assert "restricted.example" not in error
+
+
 @pytest.mark.parametrize(
     ("environment_user", "selected"),
     [(None, None), ("alice", "alice"), ("unknown", None), ("Alice", None)],
@@ -224,6 +242,25 @@ def test_ui_switching_users_clears_display_history_and_forwards_only_current_que
     next(s for s in app.selectbox if s.label == "Act as user").set_value(first_user).run()
     assert not app.chat_message
     assert not app.expander
+
+
+def test_ui_displays_generic_access_denial_without_document_details(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
+    monkeypatch.setattr(
+        pipeline,
+        "answer_question",
+        Mock(side_effect=pipeline.AccessDeniedError(pipeline.ACCESS_DENIED_MESSAGE)),
+    )
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+    next(s for s in app.selectbox if s.label == "Act as user").set_value("bob").run()
+    app.chat_input[0].set_value("Cloudflare question").run()
+
+    assert not app.exception
+    assert app.error[0].value == pipeline.ACCESS_DENIED_MESSAGE
+    assert "Cloudflare" not in app.error[0].value
+    assert "restricted.example" not in app.error[0].value
 
 
 def _eval_app(monkeypatch: pytest.MonkeyPatch, path: Path) -> AppTest:

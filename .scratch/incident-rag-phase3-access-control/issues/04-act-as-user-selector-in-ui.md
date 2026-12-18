@@ -103,3 +103,11 @@ cautious abstention. Retrieved chunks remained collapsed. The no-user outcome
 shows zero generation time and cost. This follow-up completes AC-6 with a
 live-provider UI walkthrough; the earlier mock walkthrough remains as separate
 wiring evidence, not a substitute for this smoke.
+
+### Explicit-denial follow-up
+
+The live Bob outcomes and screenshots above record the behavior before the
+explicit-denial amendment. The current expected result for a restricted best
+match is generic `Access denied.` with no document details. Ticket
+[06](./06-explicit-access-denial.md) covers the updated CLI/UI tests and
+verification; no replacement live-provider screenshot was captured.

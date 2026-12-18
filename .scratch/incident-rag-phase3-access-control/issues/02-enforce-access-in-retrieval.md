@@ -29,6 +29,11 @@ fallback. Missing/null/empty ACLs deny everyone. No user or no accessible source
 returns the existing cautious abstention without opening the vector store,
 embedding or generation.
 
+The no-access message described here was superseded by follow-up ticket
+[06](./06-explicit-access-denial.md): a named user with no permitted sources
+now gets a generic `Access denied.` error, while no-user questions still
+abstain.
+
 Evidence:
 
 - [`tests/test_access.py`](../../../tests/test_access.py): 42 cases using real

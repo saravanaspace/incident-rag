@@ -12,7 +12,9 @@ simulation; it is not an authenticated identity. The UI's *Act as user* selector
 switches this simulated User and clears display-only history.
 
 **Access control** — Per-postmortem permission for named Users to see its evidence,
-citations and supported answers. No User or no permission means no access.
+citations and supported answers. No User means cautious abstention; an explicit
+User with no permission or a restricted best match gets generic `Access denied.`
+without document details.
 
 **Corpus gate** — The check that enables ingestion only when 20 to 30 manifest
 entries are valid.

@@ -14,8 +14,11 @@ such as *What is the capital of France?*, gets an abstention instead.
 `--user` (or set `INCIDENT_RAG_USER`); with no user nothing is accessible, so
 `make ask` gives the cautious abstention without a provider call. This follows
 from deny by default: a document is visible only to users listed in its manifest
-`allowed_users`. The user selector is a simulation for testing, **not
-authentication**. Details: [Shared-pipeline access control](#shared-pipeline-access-control).
+`allowed_users`. A named user with no permitted sources, or a restricted best
+match, gets a generic `Access denied.` message without revealing document
+details.
+The user selector is a simulation for testing, **not authentication**. Details:
+[Shared-pipeline access control](#shared-pipeline-access-control).
 
 ## Contents
 
@@ -67,8 +70,8 @@ The last column says what a command needs beyond a checkout. "Key" is the Groq A
 | Command | What it does | Needs |
 | --- | --- | --- |
 | `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without re-embedding, changed sources are replaced, and sources removed from the manifest are deleted. | Network on first run (sources, embedding model); no key |
-| `make ask QUESTION="..." [ARGS=...]` | Answers one question as a user: `ARGS="--user alice"` or `INCIDENT_RAG_USER` (a simulation, not authentication; with no user nothing is accessible and the answer is the cautious abstention, with no generation call). Prints the answer and numbered sources, then latency (retrieval and generation separately) and an estimated cost. An abstention prints `Abstained: ...` with the same latency and cost line. `ARGS="--retrieval-mode vector"` selects the retrieval mode (default `hybrid`, or `RETRIEVAL_MODE`). Errors (no index, no credentials) print `error: ...` and exit 1. | Key and network; an ingested index |
-| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. An "Act as user" selector (a simulation, not authentication; default `INCIDENT_RAG_USER` if listed, else no user, who sees nothing) controls which documents are visible, and switching user clears the display history. A "Retrieval mode" selector (default `hybrid`, or `RETRIEVAL_MODE`) switches between vector and hybrid retrieval. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores (see [Retrieval modes](#retrieval-modes)). The "Eval results" tab shows the latest `make eval` record: one table with a column per retrieval mode (retrieval metrics with question counts, answer-level metrics, and judge scores labelled "approximate" with their denominators and judge cost) and a per-question table with misses marked. The generation and vector-store clients are reused across questions. | Key and network to ask; an ingested index |
+| `make ask QUESTION="..." [ARGS=...]` | Answers one question as a user: `ARGS="--user alice"` or `INCIDENT_RAG_USER` (a simulation, not authentication; with no user nothing is accessible and the answer is the cautious abstention, with no generation call). A named user with no permitted sources or a restricted best match gets generic `Access denied.` without document details. Prints the answer and numbered sources, then latency (retrieval and generation separately) and an estimated cost. An abstention prints `Abstained: ...` with the same latency and cost line. `ARGS="--retrieval-mode vector"` selects the retrieval mode (default `hybrid`, or `RETRIEVAL_MODE`). Errors (no index, no credentials) print `error: ...` and exit 1. | Key and network; an ingested index |
+| `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. An "Act as user" selector (a simulation, not authentication; default `INCIDENT_RAG_USER` if listed, else no user, who sees nothing) controls which documents are visible, and switching user clears the display history. A named user with no permitted sources or a restricted best match sees generic `Access denied.` without document details. A "Retrieval mode" selector (default `hybrid`, or `RETRIEVAL_MODE`) switches between vector and hybrid retrieval. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores (see [Retrieval modes](#retrieval-modes)). The "Eval results" tab shows the latest `make eval` record: one table with a column per retrieval mode (retrieval metrics with question counts, answer-level metrics, and judge scores labelled "approximate" with their denominators and judge cost) and a per-question table with misses marked. The generation and vector-store clients are reused across questions. | Key and network to ask; an ingested index |
 | `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless 20–30 entries are valid. | Nothing (offline) |
 | `make discover-corpus` | Proposes new candidates from Dan Luu's list. | Network |
 | `make eval` | Validates the eval set, then runs **both retrieval modes** (`vector`, `hybrid`) over the same questions and prints them side by side: retrieval metrics (hit rate, MRR), then every question through the answer function one call at a time within the rate limits (abstention rate, false-abstention rate, latency, cost, failed calls) and the approximate judge scores. If both modes retrieve identical chunks in the same order for a question, its answer and judgement are reused (and count in both modes' cost and token totals). Writes `data/eval-latest.json` (a `modes` section per mode); exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation and judging for both modes (no API key needed); `ARGS=--fresh` discards saved progress and starts over; `ARGS="--modes vector"` runs one mode; `ARGS=--validate-only` only validates. A scoring run needs a user (`ARGS="--user alice"` or `INCIDENT_RAG_USER`); the user is recorded in the results and the run fingerprint. The committed records are listed under [Evaluation results](#evaluation-results). | Key and network for the full run; none with `--retrieval-only` or `--validate-only`; an ingested index except for `--validate-only` |
@@ -129,13 +132,18 @@ everyone. Rejected or unlisted sources cannot be retrieved.
 
 Vector search filters source URLs before top-k. Hybrid search also derives its
 keyword statistics and rankings solely from permitted chunks before fusion.
-No user or no accessible documents gives the usual cautious abstention without
-embedding or generation. Unreadable/malformed manifest files or malformed user lists
-raise `AccessManifestError` rather than falling back to unrestricted retrieval;
-errors do not identify restricted documents.
+For a named user, a separate vector-distance-only probe detects when a denied
+source is a stronger match than the best permitted source. That case, and a
+named user with no permitted documents, raises a generic `Access denied.` error;
+the probe does not return restricted document text or metadata, and generation
+does not run. No user remains a cautious abstention without embedding or
+generation. Unreadable/malformed manifests or malformed user lists raise
+`AccessManifestError` rather than falling back to unrestricted retrieval.
 
 User selection is a test simulation, not authentication or a production security
 boundary. Local corpus files and the index are not protected from disk access.
+The generic denial intentionally indicates that access is restricted, but never
+identifies the document.
 
 On the UI's Ask tab, **Act as user** lists the manifest's user names and
 **(no user)**. It defaults to `INCIDENT_RAG_USER` if that exact name is listed,
