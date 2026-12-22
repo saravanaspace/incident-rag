@@ -19,6 +19,7 @@ from chromadb.errors import NotFoundError
 from fastembed import TextEmbedding
 from openai import OpenAI
 
+from incident_rag import telemetry
 from incident_rag.corpus import MANIFEST_PATH, evaluate_corpus, load_manifest
 from incident_rag.paths import VECTOR_STORE_DIR
 
@@ -471,6 +472,34 @@ def _best_denied_vector_score(
     return 1.0 - cast(float, distances[0]) if distances else None
 
 
+def _record_skipped_stages(stages: Sequence[str], reason: str) -> None:
+    for stage in stages:
+        telemetry.event(
+            "operation.skipped",
+            operation_name=stage,
+            attributes={"reason": reason},
+        )
+
+
+def _record_no_source_skips(mode: str) -> None:
+    _record_skipped_stages(
+        (
+            "pipeline.index_open",
+            "pipeline.embedding",
+            "pipeline.vector_retrieval",
+            "pipeline.denial_classification",
+        ),
+        "no_permitted_sources",
+    )
+    mode_specific_reason = (
+        "no_permitted_sources" if mode == "hybrid" else "not_applicable"
+    )
+    _record_skipped_stages(
+        ("pipeline.keyword_search", "pipeline.fusion"), mode_specific_reason
+    )
+
+
+@telemetry.traced("pipeline.retrieval")
 def retrieve(
     question: str, mode: str = DEFAULT_RETRIEVAL_MODE, user: str | None = None
 ) -> list[RetrievedChunk]:
@@ -482,31 +511,64 @@ def retrieve(
     """
     if mode not in RETRIEVAL_MODES:
         raise ValueError(f"unknown retrieval mode {mode!r}; expected one of {RETRIEVAL_MODES}")
-    source_urls, denied_source_urls = _source_urls_for_user(user)
-    if not source_urls:
-        if user and denied_source_urls:
-            raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
-        return []
-    collection = open_collection()
-    count = collection.count()
-    if count == 0:
-        raise IndexNotReadyError("The local index is empty; run `make ingest` first.")
-    embedding = embed([question])[0]
-    pool = TOP_K if mode == "vector" else min(CANDIDATE_POOL, count)
-    vector_candidates = _vector_candidates(collection, embedding, pool, source_urls)
-    denied_score = _best_denied_vector_score(collection, embedding, denied_source_urls)
-    if denied_score is not None and (
-        not vector_candidates or denied_score > vector_candidates[0].score
+    telemetry.set_current_attributes({"retrieval_mode": mode, "user_present": bool(user)})
+    with telemetry.operation(
+        "pipeline.access_validation", {"user_present": bool(user)}
     ):
-        raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
+        source_urls, denied_source_urls = _source_urls_for_user(user)
+        if not source_urls and user and denied_source_urls:
+            _record_no_source_skips(mode)
+            raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
+    if not source_urls:
+        _record_no_source_skips(mode)
+        return []
+    with telemetry.operation("pipeline.index_open") as index_span:
+        collection = open_collection()
+        count = collection.count()
+        index_span.set_attributes({"chunk_count": count})
+        if count == 0:
+            raise IndexNotReadyError("The local index is empty; run `make ingest` first.")
+    with telemetry.operation("pipeline.embedding", {"batch_size": 1}):
+        embedding = embed([question])[0]
+    pool = TOP_K if mode == "vector" else min(CANDIDATE_POOL, count)
+    with telemetry.operation("pipeline.vector_retrieval") as vector_span:
+        vector_candidates = _vector_candidates(collection, embedding, pool, source_urls)
+        vector_span.set_attributes({"candidate_count": len(vector_candidates)})
+    if denied_source_urls:
+        with telemetry.operation("pipeline.denial_classification"):
+            denied_score = _best_denied_vector_score(collection, embedding, denied_source_urls)
+            if denied_score is not None and (
+                not vector_candidates or denied_score > vector_candidates[0].score
+            ):
+                if mode == "hybrid":
+                    _record_skipped_stages(
+                        ("pipeline.keyword_search", "pipeline.fusion"), "access_denied"
+                    )
+                raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
+    else:
+        telemetry.event(
+            "operation.skipped",
+            operation_name="pipeline.denial_classification",
+            attributes={"reason": "not_applicable"},
+        )
     if mode == "vector":
+        telemetry.event(
+            "operation.skipped",
+            operation_name="pipeline.keyword_search",
+            attributes={"reason": "not_applicable"},
+        )
+        telemetry.event(
+            "operation.skipped",
+            operation_name="pipeline.fusion",
+            attributes={"reason": "not_applicable"},
+        )
         return _to_chunks(vector_candidates)
-    fused = _fuse(
-        [
-            vector_candidates,
-            _keyword_index(collection).for_sources(source_urls).top(question, pool),
-        ]
-    )
+    with telemetry.operation("pipeline.keyword_search") as keyword_span:
+        keyword_candidates = _keyword_index(collection).for_sources(source_urls).top(question, pool)
+        keyword_span.set_attributes({"candidate_count": len(keyword_candidates)})
+    with telemetry.operation("pipeline.fusion") as fusion_span:
+        fused = _fuse([vector_candidates, keyword_candidates])
+        fusion_span.set_attributes({"candidate_count": len(fused)})
     return _to_chunks(fused[:TOP_K])
 
 
@@ -520,6 +582,7 @@ def index_identity() -> dict[str, object]:
     }
 
 
+@telemetry.traced("pipeline.answer")
 def answer_question(
     question: str, mode: str | None = None, user: str | None = None
 ) -> AnswerResult:
@@ -528,11 +591,31 @@ def answer_question(
         raise ValueError("question must not be empty")
 
     mode = mode or retrieval_mode()
+    telemetry.set_current_attributes({"retrieval_mode": mode, "user_present": bool(user)})
     started = time.perf_counter()
-    chunks = retrieve(question, mode, user)
+    try:
+        chunks = retrieve(question, mode, user)
+    except AccessDeniedError:
+        _record_skipped_stages(
+            ("pipeline.generation", "pipeline.response_validation"), "access_denied"
+        )
+        raise
     retrieved_at = time.perf_counter()
     retrieval_seconds = retrieved_at - started
     if not chunks:
+        telemetry.event(
+            "operation.skipped",
+            operation_name="pipeline.generation",
+            attributes={"reason": "no_retrieved_chunks"},
+        )
+        telemetry.event(
+            "operation.skipped",
+            operation_name="pipeline.response_validation",
+            attributes={"reason": "no_retrieved_chunks"},
+        )
+        telemetry.set_current_attributes(
+            {"answer_cost_usd": 0.0, "answer_tokens": None}
+        )
         return AnswerResult(
             answer=ABSTENTION_MESSAGE,
             citations=[],
@@ -547,36 +630,48 @@ def answer_question(
 
     model = generation_model()
 
-    response = _generation_client(
-        OpenAI,
-        os.getenv("OPENAI_BASE_URL", DEFAULT_GENERATION_BASE_URL),
-        os.getenv("OPENAI_API_KEY"),
-        _max_retries(),
-    ).chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": (
-                    f"Question:\n{question}\n\n"
-                    f"Retrieved evidence:\n{_format_evidence(chunks)}"
-                ),
-            },
-        ],
+    with telemetry.operation("pipeline.generation") as generation_span:
+        response = _generation_client(
+            OpenAI,
+            os.getenv("OPENAI_BASE_URL", DEFAULT_GENERATION_BASE_URL),
+            os.getenv("OPENAI_API_KEY"),
+            _max_retries(),
+        ).chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": (
+                        f"Question:\n{question}\n\n"
+                        f"Retrieved evidence:\n{_format_evidence(chunks)}"
+                    ),
+                },
+            ],
+        )
+        finished = time.perf_counter()
+        usage = getattr(response, "usage", None)
+        cost_usd = _estimated_cost(usage, model)
+        total_tokens = _total_tokens(usage)
+        generation_span.set_attributes(
+            {"cost_usd": cost_usd, "generation_tokens": total_tokens}
+        )
+
+    with telemetry.operation("pipeline.response_validation") as validation_span:
+        if not response.choices:
+            raise RuntimeError("Generation provider returned no choices")
+        content = response.choices[0].message.content
+        if content is None or not content.strip():
+            raise RuntimeError("Generation provider returned no answer")
+        answer = content.strip()
+        cited = _cited_sources(answer, _unique_citations(chunks))
+        abstained = ABSTENTION_TOKEN in answer or not cited
+        if abstained:
+            validation_span.set_outcome("abstained")
+    telemetry.set_current_attributes(
+        {"answer_cost_usd": cost_usd, "answer_tokens": total_tokens}
     )
-    finished = time.perf_counter()
-    usage = getattr(response, "usage", None)
-    cost_usd = _estimated_cost(usage, model)
-    total_tokens = _total_tokens(usage)
-    if not response.choices:
-        raise RuntimeError("Generation provider returned no choices")
-    content = response.choices[0].message.content
-    if content is None or not content.strip():
-        raise RuntimeError("Generation provider returned no answer")
-    answer = content.strip()
-    cited = _cited_sources(answer, _unique_citations(chunks))
-    if ABSTENTION_TOKEN in answer or not cited:
+    if abstained:
         return AnswerResult(
             answer=ABSTENTION_MESSAGE,
             citations=[],

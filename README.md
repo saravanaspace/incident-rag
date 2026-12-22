@@ -264,12 +264,15 @@ Set `RETRIEVAL_MODE=vector` or pass `--retrieval-mode vector` for vector only.
 
 ## Operational logging and tracing
 
-Issue 01 implements the shared recorder and root traces for CLI questions. The
-remaining coverage is being delivered in dependency order; see the
+Issues 01 and 02 implement the shared recorder, CLI question roots and shared
+pipeline stages. A question trace covers access/manifest validation, Index
+opening, embedding, vector retrieval, distance-only denial classification,
+hybrid keyword search and fusion, generation, and response validation when
+those stages execute. Skipped work is identified by fixed-reason events;
+standalone retrieval gets its own root without printing an ID. The UI, corpus,
+discovery, ingestion and evaluation workflows remain pending. See the
 [seven-ticket map](.scratch/incident-rag-observability/map.md) and
-[approved spec](.scratch/incident-rag-observability/spec.md). In particular,
-inner pipeline stages and the UI, corpus, ingestion and evaluation workflows
-are not yet traced.
+[approved spec](.scratch/incident-rag-observability/spec.md).
 
 Telemetry is enabled by default and stays on the local machine. A CLI question
 prints one `Trace ID: ...` line to stderr after its root start record is written;
@@ -293,7 +296,9 @@ permissions where supported; restrict access to any pre-existing or custom
 directory yourself. Rotation is not a global disk quota: remove old process
 streams manually when no longer needed. Synchronous writes can add local I/O
 latency. Crashes, rotation and sink failures can leave incomplete traces, so
-these diagnostics are best-effort and are not an audit log.
+these diagnostics are best-effort and are not an audit log. Generation-stage
+durations include SDK-owned retries; individual attempts are not recorded, and
+telemetry does not change retry behavior.
 
 To inspect a CLI trace, filter the JSONL stream by its stderr ID, for example:
 
@@ -430,9 +435,9 @@ remains.
 
 ## Scaling further
 
-**None of this is built.** Operational logging and tracing now have an
-[approved design and implementation tickets](#operational-logging-and-tracing-approved-not-implemented);
-the other items are sketches beyond a local prototype, not commitments.
+**None of the scaling options are built.** Operational logging and tracing have
+partial implementation; the other items are sketches beyond a local prototype,
+not commitments.
 The remaining Phase 3 stretch goals (incremental indexing,
 PII handling and an audit log) were not attempted; they are the
 natural next steps (see [Project status](#project-status-and-further-reading)).
@@ -443,10 +448,11 @@ natural next steps (see [Project status](#project-status-and-further-reading)).
 - **Reranking and query rewriting** (not built): retrieval is one pass, with no second-stage ranking or rewritten queries.
 - **Access control and PII handling** (not built): every document is visible to every question and nothing is redacted.
 - **Caching and rate limits** (not built): no answer cache; only the eval is paced.
-- **Operational logging and tracing** (approved, not built): local, payload-free
-  correlated traces across existing workflows; see the
-  [approved scope](#operational-logging-and-tracing-approved-not-implemented).
-  Metrics servers, hosted dashboards and audit logging remain out of scope.
+- **Operational logging and tracing** (partially implemented): local,
+  payload-free CLI and shared-pipeline traces; UI, corpus, ingestion and
+  evaluation coverage remain pending. See the
+  [approved scope](#operational-logging-and-tracing). Metrics servers, hosted
+  dashboards and audit logging remain out of scope.
 - **Eval at scale** (not built): the eval set is 35 questions run on demand, and the *Judge* is approximate.
 
 ## Corpus and licensing
@@ -523,9 +529,9 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
   Incremental indexing, PII handling and an audit log were not specified or built.
 - **Phase 4 (this write-up): implemented, pending review.** The README rewrite, with no change to
   application behaviour; acceptance report: [`docs/evidence/phase4-acceptance.md`](docs/evidence/phase4-acceptance.md). Spec: [`.scratch/incident-rag-phase4/spec.md`](.scratch/incident-rag-phase4/spec.md).
-- **Operational logging and tracing: in progress.** Issue 01 provides the
-  payload-free recorder and CLI question root traces; inner stages and other
-  workflows remain tracked by the
+- **Operational logging and tracing: in progress.** Issues 01–02 provide the
+  payload-free recorder, CLI question roots and shared-pipeline stages; UI and
+  other workflows remain tracked by the
   [seven implementation tickets](.scratch/incident-rag-observability/map.md).
   This does not implement the audit log deferred by Phase 3.
 

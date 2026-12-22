@@ -7,7 +7,7 @@ Source: [approved logging and tracing spec](./spec.md).
 | Ticket | Blocked by | Delivers | Implementation context |
 | --- | --- | --- | --- |
 | [01: Trace a CLI question from start to finish](./issues/01-trace-cli-question.md) | None | A usable CLI root trace with safe configuration, local persistence and failure handling. | [telemetry.py](../../src/incident_rag/telemetry.py), [cli.py](../../src/incident_rag/cli.py), [test_telemetry.py](../../tests/test_telemetry.py), [test_cli_ui.py](../../tests/test_cli_ui.py), [README](../../README.md), [gitignore](../../.gitignore) |
-| [02: Explain retrieval, generation and unsuccessful questions](./issues/02-trace-shared-pipeline-stages.md) | 01 | Detailed shared-pipeline stages, access-safe outcomes and standalone retrieval. |
+| [02: Explain retrieval, generation and unsuccessful questions](./issues/02-trace-shared-pipeline-stages.md) | 01 | Detailed shared-pipeline stages, access-safe outcomes and standalone retrieval. | [pipeline.py](../../src/incident_rag/pipeline.py), [telemetry.py](../../src/incident_rag/telemetry.py), [test_pipeline.py](../../tests/test_pipeline.py), [test_access.py](../../tests/test_access.py), [conftest.py](../../tests/conftest.py), [README](../../README.md), [verification](../../docs/agents/verification.md) |
 | [03: Make question traces usable in Streamlit](./issues/03-expose-streamlit-traces.md) | 01 | Question IDs, rerun-safe recording status and evaluation-results loading diagnostics. |
 | [04: Trace corpus verification and Candidate discovery](./issues/04-trace-corpus-verification-and-discovery.md) | 01 | Corpus gate and discovery diagnostics without Manifest changes. |
 | [05: Trace ingestion and demonstrate idempotency](./issues/05-trace-ingestion.md) | 01 | Ingestion stages, safe change counts and unchanged second-run evidence. |
@@ -16,8 +16,8 @@ Source: [approved logging and tracing spec](./spec.md).
 
 ## Working the frontier
 
-- Issue 01 is resolved; 02, 03, 04 and 05 can now proceed independently.
-- Resolve 02 before starting 06, then resolve 06 before starting 07.
+- Issues 01–02 are resolved; 03, 04, 05 and 06 can now proceed independently.
+- Resolve 06 before starting 07.
 - These are prerequisite edges, not a requirement to finish unrelated workflows before evaluation.
 - Every ticket includes its own behavior tests and directly related documentation. No preliminary refactor or separate test-only ticket is required.
 - All seven tickets must be resolved to complete the feature. Ticket 07 alone is not feature-wide acceptance.

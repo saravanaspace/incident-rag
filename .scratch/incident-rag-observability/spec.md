@@ -1,6 +1,6 @@
 # Incident RAG: Local operational logging and tracing
 
-**Status:** Approved by the user (2026-12-22) after design clarification; test seams confirmed. Issue 01 is implemented; issues 02–07 remain pending.
+**Status:** Approved by the user (2026-12-22) after design clarification; test seams confirmed. Issues 01–02 are implemented; issues 03–07 remain pending.
 **Triage:** ready-for-agent
 **Scope:** Application-owned operational logging and tracing across existing workflows. This is a new feature, not a change to corpus eligibility, retrieval, generation, evaluation scoring or Access control.
 

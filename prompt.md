@@ -23,7 +23,7 @@ Constraints: type hints, small modules, focused tests, and a Makefile with `make
 
 ## Approved follow-on: operational logging and tracing
 
-Approved on 2026-12-22; issue 01 is implemented and issues 02–07 remain pending.
+Approved on 2026-12-22; issues 01–02 are implemented and issues 03–07 remain pending.
 When implementing or reviewing observability, read the
 [approved feature spec](.scratch/incident-rag-observability/spec.md)
 and work the available frontier in its

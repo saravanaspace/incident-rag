@@ -78,6 +78,7 @@ _ATTRIBUTE_KEYS = {
     "reuse_count",
     "skipped_count",
     "source_count",
+    "stage",
     "token_usage",
     "unchanged_count",
     "user_present",
@@ -113,6 +114,17 @@ _ATTRIBUTE_STRINGS: dict[str, set[str]] = {
         "unchanged",
     },
     "retrieval_mode": {"vector", "hybrid"},
+    "stage": {
+        "pipeline.access_validation",
+        "pipeline.denial_classification",
+        "pipeline.embedding",
+        "pipeline.fusion",
+        "pipeline.generation",
+        "pipeline.index_open",
+        "pipeline.keyword_search",
+        "pipeline.response_validation",
+        "pipeline.vector_retrieval",
+    },
 }
 _logger = logging.getLogger("incident_rag.local_telemetry")
 _logger.propagate = False
@@ -212,7 +224,11 @@ class Span:
         self._attributes.update(_safe_attributes(attributes))
 
     def set_error(self, error: BaseException) -> None:
+        seen = _recorded_exceptions.get()
+        if id(error) in seen:
+            return
         self._attributes.update(_safe_attributes(_error_attributes(error)))
+        _recorded_exceptions.set(seen | {id(error)})
 
 
 _initialized = False
@@ -590,7 +606,17 @@ def event(
         return
     if event_name not in {"operation.skipped", "operation.reused", "operation.diagnostic"}:
         return
-    _emit(_record_payload(event_name, current, attributes))
+    event_attributes = dict(attributes or {})
+    if operation_name is not None:
+        event_attributes["stage"] = operation_name
+    _emit(_record_payload(event_name, current, event_attributes))
+
+
+def set_current_attributes(attributes: dict[str, object]) -> None:
+    """Add allowlisted attributes to the operation active in this context."""
+    current = _context.get()
+    if current is not None:
+        current.set_attributes(attributes)
 
 
 P = ParamSpec("P")
