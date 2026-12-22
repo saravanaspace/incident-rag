@@ -249,11 +249,23 @@ def test_import_does_not_create_a_telemetry_stream(tmp_path: Path) -> None:
     assert not log_dir.exists()
 
 
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("INCIDENT_RAG_TELEMETRY_ENABLED", "True"),
+        ("INCIDENT_RAG_LOG_LEVEL", "debug"),
+        ("INCIDENT_RAG_LOG_DIR", ""),
+    ],
+)
 def test_invalid_active_settings_fail_before_question_work(
-    monkeypatch: MonkeyPatch, tmp_path: Path, capsys: CaptureFixture[str]
+    monkeypatch: MonkeyPatch,
+    tmp_path: Path,
+    capsys: CaptureFixture[str],
+    setting: str,
+    value: str,
 ) -> None:
-    monkeypatch.setenv("INCIDENT_RAG_TELEMETRY_ENABLED", "True")
-    monkeypatch.setenv("INCIDENT_RAG_LOG_DIR", str(tmp_path))
+    _configure(monkeypatch, tmp_path)
+    monkeypatch.setenv(setting, value)
     answer = Mock()
     monkeypatch.setattr(cli, "answer_question", answer)
 

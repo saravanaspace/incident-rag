@@ -28,7 +28,7 @@ isolation, rotation and sink-failure tests; updated the operator docs and ignore
 the default telemetry directory. Inner pipeline stages and workflows remain
 tracked by issues 02–07.
 
-Verified with `make test`: 287 tests passed and strict mypy reported no issues
+Verified with `make test`: 289 tests passed and strict mypy reported no issues
 in 26 source files. `git diff --check` passed. Provider-dependent question and
 access-control smoke checks were not run live; the new behavior tests mock the
 question pipeline and do not require credentials or network access.
