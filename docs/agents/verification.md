@@ -38,6 +38,80 @@ Save a screenshot under `docs/evidence/`, stop any server you started, and never
 
 LLM answers vary between runs. Before calling a changed answer a regression, rerun the previous commit on the same question.
 
+## Observability acceptance (planned)
+
+Operational logging and tracing are approved but not implemented. Apply these
+checks as the corresponding
+[implementation tickets](../../.scratch/incident-rag-observability/map.md) land;
+this checklist is not evidence that the feature works today. Use the
+[approved spec](../../.scratch/incident-rag-observability/spec.md) for exact
+configuration, schema and storage contracts. Historical acceptance reports stay
+historical; report new evidence against the implemented slices.
+
+### Automated behavior checks
+
+- **Public seams:** exercise the shared pipeline and existing corpus, discovery,
+  ingestion, evaluation and CLI/Streamlit entry points. Inspect captured JSONL
+  alongside returned results, exceptions and actual provider-call counts, rather
+  than private logger calls or incidental helper ordering. Preserve offline
+  pytest and strict mypy through `make test`.
+- **Lifecycle and isolation:** verify valid correlation/parentage, fresh
+  independent roots, stage outcomes and monotonic durations. With a working
+  non-rotating captured sink, every started span must finish once during normal
+  execution/handled unwinding. Confirm all diagnostic thresholds retain lifecycle
+  and required skip/reuse events, and concurrent operations do not share context.
+- **Access and privacy:** test both Retrieval modes, no-User Abstention and
+  generic denial without generation or added metadata queries. Seed distinct
+  sentinel content, source/User identifiers, secrets, paths and provider/chained
+  exception payloads; none may appear in INFO/DEBUG telemetry or new warnings.
+  Existing independently emitted dependency output is outside this recorder's
+  sanitization guarantee.
+- **Presentation and reruns:** verify one CLI root ID on stderr only after
+  recording starts, unchanged answer stdout and no nested IDs. Cover UI IDs for
+  successful and unsuccessful submissions, clearing on User switch, stable
+  display-only history and no duplicate handlers or setting reloads on reruns.
+- **Configuration and failure:** exercise defaults, malformed active values,
+  explicit OFF with invalid unused settings, fixed settings until restart,
+  opening/write/rotation failures and preservation of the original application
+  error. A failed sink warns once, stops retrying and remains visibly unavailable
+  in the UI across reruns; it must not expose misleading new IDs.
+- **Storage:** inspect actual temporary UTF-8 JSONL for the approved schema and
+  record bounds. Test rollover with a small injected limit, concurrent writes,
+  separate process streams and supported owner-only creation permissions.
+  Inject failures deterministically rather than relying solely on permission
+  bits. Do not write large test logs or touch real local data.
+- **Workflow semantics:** verify the Corpus gate and unchanged discovery
+  Manifest; ingestion's unchanged second run; retrieval-only evaluation without
+  generation/Judge; and answer/Judge failure, pacing, budget-stop and persistence
+  outcomes. Resumed runs need fresh traces; reuse must not fabricate work or
+  double-count newly incurred provider usage/cost. Unknown usage/cost stays null.
+
+### Manual evidence once a slice is implemented
+
+Repeat the existing applicable ingestion, question, UI, Access-control and
+retrieval-mode smoke checks, now correlating the observed work with its trace ID.
+Confirm an unchanged ingestion has no fabricated embedding/write stages, no-User
+Abstention/denial has no generation stage, and the UI keeps sink-unavailability
+status visible after a rerun. Record the implemented ticket, commands, observed
+outcomes and whether each dependency/provider was live or mocked; an incomplete
+full evaluation remains incomplete.
+
+For local inspection after implementation, choose a JSONL stream and filter its
+`trace_id` field with a JSON tool. For example, with optional `jq` installed and
+`TRACE_ID`/`LOG_FILE` set to the observed ID and chosen stream:
+
+```sh
+jq -c --arg id "$TRACE_ID" 'select(.trace_id == $id)' "$LOG_FILE"
+```
+
+Inspect rotated files too when relevant. Retention is per process stream, not a
+global disk quota; older streams need manual cleanup. Crashes, sink failures and
+rotation can remove records, so unmatched starts are not automatically an
+application regression. Synchronous writes can add I/O latency; no new
+performance benchmark, nonblocking guarantee, paid telemetry integration or
+dashboard is an acceptance requirement. SDK retries are included in call
+durations, not separately visible.
+
 ## Review checks
 
 Review on two axes: the repo's documented standards (`AGENTS.md`, `prompt.md`, `pyproject.toml`) and the approved spec.

@@ -26,6 +26,7 @@ The user selector is a simulation for testing, **not authentication**. Details:
 - [Commands](#commands)
 - [Configuration](#configuration)
 - [Architecture](#architecture)
+- [Operational logging and tracing (approved, not implemented)](#operational-logging-and-tracing-approved-not-implemented)
 - [Screenshots](#screenshots)
 - [Evaluation results](#evaluation-results)
 - [What failed](#what-failed)
@@ -258,6 +259,77 @@ follow first retrieval and are shared by the prompt, CLI and UI.
 comparison without lowering hit rate or MRR ([ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md)).
 Set `RETRIEVAL_MODE=vector` or pass `--retrieval-mode vector` for vector only.
 
+## Operational logging and tracing (approved, not implemented)
+
+**Status: design approved on 2026-12-22; implementation has not started.**
+The current app reports latency, estimated cost and command errors, but does not
+yet emit the operational records or trace IDs described here. The
+[approved spec](.scratch/incident-rag-observability/spec.md) defines the behavior;
+the [seven-ticket map](.scratch/incident-rag-observability/map.md) records its
+implementation slices and blockers. Ticket 01 can start immediately.
+
+The approved feature will:
+
+- Trace CLI/UI questions, corpus verification, Candidate discovery, ingestion,
+  retrieval-only and answer/Judge evaluation, pacing, progress persistence and
+  evaluation-results loading through one shared telemetry mechanism.
+- Correlate each operation with executed child stages, UTC timestamps, durations,
+  safe counters and distinct answer, Abstention, denial, error, partial and
+  cancellation outcomes. Skipped/reused work gets explanatory events, not
+  fabricated provider calls.
+- Print one `Trace ID: ...` line on stderr for each top-level CLI workflow after
+  recording starts, leaving answer stdout unchanged. The UI will show an ID
+  beside each submitted question's outcome, including denials/errors, and clear
+  associations when the simulated User changes.
+- Keep operational records local and payload-free at every verbosity: no
+  questions, answers, prompts, retrieved text, embeddings, document/User
+  identifiers, source hashes/URLs, credentials, headers, raw exception messages
+  or provider bodies. Safe application stack locations are allowed. This
+  restriction does not sanitize existing output emitted independently by
+  dependencies.
+- Record each evaluation invocation with a fresh trace, label saved/cross-mode
+  reuse and count only newly executed provider work toward newly incurred usage
+  and cost. Existing evaluation results, scoring and cache schemas stay unchanged.
+
+### Planned settings
+
+These settings **do not take effect yet**. They are separate from the live
+[Configuration](#configuration) table and [`.env.example`](.env.example) until
+the corresponding implementation lands.
+
+| Planned variable | Approved behavior | Planned default |
+| --- | --- | --- |
+| `INCIDENT_RAG_TELEMETRY_ENABLED` | Exactly lowercase `true` or `false`; OFF disables records, files, trace-ID indicators and telemetry warnings, and bypasses unused directory/level validation | `true` |
+| `INCIDENT_RAG_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR`; filters extra diagnostics, never lifecycle or required skip/reuse records; DEBUG still excludes payloads | `INFO` |
+| `INCIDENT_RAG_LOG_DIR` | Local directory for process-specific UTF-8 JSON Lines streams | Project's `data/telemetry/` directory |
+
+Settings will be read once at first workflow initialization and fixed until
+restart. Malformed active settings will fail explicitly before workflow work;
+filesystem failures will instead warn once and disable recording until restart,
+while preserving the application's original result or error. The UI will keep
+recording-unavailable status visible across reruns. An already exposed trace ID
+may then identify an incomplete trace, not successful delivery.
+
+Writes will be synchronous and thread-safe, with owner-only creation permissions
+where supported. Each process stream will rotate at 5 MiB with four backups
+(approximately 25 MiB plus at most one bounded record); each record is limited
+to 16 KiB. **This is not a total disk quota:** streams left by earlier processes
+need manual cleanup. The implementation must exclude the default log directory
+from version control; custom directories remain the operator's responsibility.
+
+After implementation, use the displayed ID to filter a chosen JSONL stream's
+`trace_id` field with a standard JSON tool. No dashboard or dedicated trace-query
+command is planned. Crashes, sink failures and rotation can leave incomplete
+traces, and synchronous writes can add local I/O latency. Provider timings will
+include SDK retries without showing individual attempts. This is operational
+diagnostics, **not an audit log**, a hosted telemetry service, a metrics server
+or an OpenTelemetry export guarantee.
+
+Acceptance guidance is in
+[verification and review](docs/agents/verification.md#observability-acceptance-planned).
+The shared pipeline remains the main test seam, with existing workflow and
+Streamlit tests covering their entry points; tests remain offline.
+
 ## Screenshots
 
 ![Ask tab answering an RRDNS leap-second question in hybrid mode, with a numbered source, latency and estimated cost, and the Retrieved chunks panel showing a fused rank score](docs/evidence/phase4-ask-answer.png)
@@ -382,8 +454,10 @@ remains.
 
 ## Scaling further
 
-**None of this is built.** It is a sketch of the path beyond a local prototype,
-not a roadmap or a commitment. The remaining Phase 3 stretch goals (incremental indexing,
+**None of this is built.** Operational logging and tracing now have an
+[approved design and implementation tickets](#operational-logging-and-tracing-approved-not-implemented);
+the other items are sketches beyond a local prototype, not commitments.
+The remaining Phase 3 stretch goals (incremental indexing,
 PII handling and an audit log) were not attempted; they are the
 natural next steps (see [Project status](#project-status-and-further-reading)).
 
@@ -393,7 +467,10 @@ natural next steps (see [Project status](#project-status-and-further-reading)).
 - **Reranking and query rewriting** (not built): retrieval is one pass, with no second-stage ranking or rewritten queries.
 - **Access control and PII handling** (not built): every document is visible to every question and nothing is redacted.
 - **Caching and rate limits** (not built): no answer cache; only the eval is paced.
-- **Observability** (not built): no tracing, metrics or audit log beyond per-answer latency and cost.
+- **Operational logging and tracing** (approved, not built): local, payload-free
+  correlated traces across existing workflows; see the
+  [approved scope](#operational-logging-and-tracing-approved-not-implemented).
+  Metrics servers, hosted dashboards and audit logging remain out of scope.
 - **Eval at scale** (not built): the eval set is 35 questions run on demand, and the *Judge* is approximate.
 
 ## Corpus and licensing
@@ -470,6 +547,11 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
   Incremental indexing, PII handling and an audit log were not specified or built.
 - **Phase 4 (this write-up): implemented, pending review.** The README rewrite, with no change to
   application behaviour; acceptance report: [`docs/evidence/phase4-acceptance.md`](docs/evidence/phase4-acceptance.md). Spec: [`.scratch/incident-rag-phase4/spec.md`](.scratch/incident-rag-phase4/spec.md).
+- **Operational logging and tracing: approved, not implemented.** The follow-on
+  covers existing workflows without changing retrieval, Access control or
+  evaluation scoring. [Spec](.scratch/incident-rag-observability/spec.md);
+  [seven implementation tickets and dependencies](.scratch/incident-rag-observability/map.md).
+  This does not implement the audit log deferred by Phase 3.
 
 Further reading:
 
