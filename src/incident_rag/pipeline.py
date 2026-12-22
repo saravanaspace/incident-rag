@@ -7,7 +7,8 @@ import os
 import re
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, cast
@@ -499,6 +500,61 @@ def _record_no_source_skips(mode: str) -> None:
     )
 
 
+def _failure_skip_reason(error: BaseException) -> str:
+    if isinstance(error, AccessDeniedError):
+        return "access_denied"
+    if isinstance(error, AccessManifestError):
+        return "invalid_manifest"
+    return "upstream_failure"
+
+
+def _record_retrieval_skips_after_failure(
+    failed_stage: str, mode: str, denied_source_urls: set[str], reason: str
+) -> None:
+    stages = (
+        "pipeline.access_validation",
+        "pipeline.index_open",
+        "pipeline.embedding",
+        "pipeline.vector_retrieval",
+        "pipeline.denial_classification",
+        "pipeline.keyword_search",
+        "pipeline.fusion",
+    )
+    for stage in stages[stages.index(failed_stage) + 1 :]:
+        stage_reason = reason
+        if stage == "pipeline.denial_classification" and not denied_source_urls:
+            if reason not in {"invalid_manifest", "no_permitted_sources"}:
+                stage_reason = "not_applicable"
+        elif mode == "vector" and stage in {
+            "pipeline.keyword_search",
+            "pipeline.fusion",
+        }:
+            stage_reason = "not_applicable"
+        telemetry.event(
+            "operation.skipped",
+            operation_name=stage,
+            attributes={"reason": stage_reason},
+        )
+
+
+@contextmanager
+def _record_retrieval_skips_on_failure(
+    failed_stage: str, mode: str, denied_source_urls: set[str]
+) -> Iterator[None]:
+    try:
+        yield
+    except BaseException as error:
+        reason = _failure_skip_reason(error)
+        if failed_stage == "pipeline.access_validation" and isinstance(
+            error, AccessDeniedError
+        ):
+            reason = "no_permitted_sources"
+        _record_retrieval_skips_after_failure(
+            failed_stage, mode, denied_source_urls, reason
+        )
+        raise
+
+
 @telemetry.traced("pipeline.retrieval")
 def retrieve(
     question: str, mode: str = DEFAULT_RETRIEVAL_MODE, user: str | None = None
@@ -512,39 +568,52 @@ def retrieve(
     if mode not in RETRIEVAL_MODES:
         raise ValueError(f"unknown retrieval mode {mode!r}; expected one of {RETRIEVAL_MODES}")
     telemetry.set_current_attributes({"retrieval_mode": mode, "user_present": bool(user)})
-    with telemetry.operation(
-        "pipeline.access_validation", {"user_present": bool(user)}
+    denied_source_urls: set[str] = set()
+    with _record_retrieval_skips_on_failure(
+        "pipeline.access_validation", mode, denied_source_urls
     ):
-        source_urls, denied_source_urls = _source_urls_for_user(user)
-        if not source_urls and user and denied_source_urls:
-            _record_no_source_skips(mode)
-            raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
+        with telemetry.operation(
+            "pipeline.access_validation", {"user_present": bool(user)}
+        ):
+            source_urls, denied_source_urls = _source_urls_for_user(user)
+            if not source_urls and user and denied_source_urls:
+                raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
     if not source_urls:
         _record_no_source_skips(mode)
         return []
-    with telemetry.operation("pipeline.index_open") as index_span:
-        collection = open_collection()
-        count = collection.count()
-        index_span.set_attributes({"chunk_count": count})
-        if count == 0:
-            raise IndexNotReadyError("The local index is empty; run `make ingest` first.")
-    with telemetry.operation("pipeline.embedding", {"batch_size": 1}):
-        embedding = embed([question])[0]
+    with _record_retrieval_skips_on_failure(
+        "pipeline.index_open", mode, denied_source_urls
+    ):
+        with telemetry.operation("pipeline.index_open") as index_span:
+            collection = open_collection()
+            count = collection.count()
+            index_span.set_attributes({"chunk_count": count})
+            if count == 0:
+                raise IndexNotReadyError("The local index is empty; run `make ingest` first.")
+    with _record_retrieval_skips_on_failure(
+        "pipeline.embedding", mode, denied_source_urls
+    ):
+        with telemetry.operation("pipeline.embedding", {"batch_size": 1}):
+            embedding = embed([question])[0]
     pool = TOP_K if mode == "vector" else min(CANDIDATE_POOL, count)
-    with telemetry.operation("pipeline.vector_retrieval") as vector_span:
-        vector_candidates = _vector_candidates(collection, embedding, pool, source_urls)
-        vector_span.set_attributes({"candidate_count": len(vector_candidates)})
+    with _record_retrieval_skips_on_failure(
+        "pipeline.vector_retrieval", mode, denied_source_urls
+    ):
+        with telemetry.operation("pipeline.vector_retrieval") as vector_span:
+            vector_candidates = _vector_candidates(collection, embedding, pool, source_urls)
+            vector_span.set_attributes({"candidate_count": len(vector_candidates)})
     if denied_source_urls:
-        with telemetry.operation("pipeline.denial_classification"):
-            denied_score = _best_denied_vector_score(collection, embedding, denied_source_urls)
-            if denied_score is not None and (
-                not vector_candidates or denied_score > vector_candidates[0].score
-            ):
-                if mode == "hybrid":
-                    _record_skipped_stages(
-                        ("pipeline.keyword_search", "pipeline.fusion"), "access_denied"
-                    )
-                raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
+        with _record_retrieval_skips_on_failure(
+            "pipeline.denial_classification", mode, denied_source_urls
+        ):
+            with telemetry.operation("pipeline.denial_classification"):
+                denied_score = _best_denied_vector_score(
+                    collection, embedding, denied_source_urls
+                )
+                if denied_score is not None and (
+                    not vector_candidates or denied_score > vector_candidates[0].score
+                ):
+                    raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
     else:
         telemetry.event(
             "operation.skipped",
@@ -563,12 +632,20 @@ def retrieve(
             attributes={"reason": "not_applicable"},
         )
         return _to_chunks(vector_candidates)
-    with telemetry.operation("pipeline.keyword_search") as keyword_span:
-        keyword_candidates = _keyword_index(collection).for_sources(source_urls).top(question, pool)
-        keyword_span.set_attributes({"candidate_count": len(keyword_candidates)})
-    with telemetry.operation("pipeline.fusion") as fusion_span:
-        fused = _fuse([vector_candidates, keyword_candidates])
-        fusion_span.set_attributes({"candidate_count": len(fused)})
+    with _record_retrieval_skips_on_failure(
+        "pipeline.keyword_search", mode, denied_source_urls
+    ):
+        with telemetry.operation("pipeline.keyword_search") as keyword_span:
+            keyword_candidates = _keyword_index(collection).for_sources(source_urls).top(
+                question, pool
+            )
+            keyword_span.set_attributes({"candidate_count": len(keyword_candidates)})
+    with _record_retrieval_skips_on_failure(
+        "pipeline.fusion", mode, denied_source_urls
+    ):
+        with telemetry.operation("pipeline.fusion") as fusion_span:
+            fused = _fuse([vector_candidates, keyword_candidates])
+            fusion_span.set_attributes({"candidate_count": len(fused)})
     return _to_chunks(fused[:TOP_K])
 
 
@@ -595,9 +672,10 @@ def answer_question(
     started = time.perf_counter()
     try:
         chunks = retrieve(question, mode, user)
-    except AccessDeniedError:
+    except BaseException as error:
+        reason = _failure_skip_reason(error)
         _record_skipped_stages(
-            ("pipeline.generation", "pipeline.response_validation"), "access_denied"
+            ("pipeline.generation", "pipeline.response_validation"), reason
         )
         raise
     retrieved_at = time.perf_counter()
@@ -630,32 +708,38 @@ def answer_question(
 
     model = generation_model()
 
-    with telemetry.operation("pipeline.generation") as generation_span:
-        response = _generation_client(
-            OpenAI,
-            os.getenv("OPENAI_BASE_URL", DEFAULT_GENERATION_BASE_URL),
-            os.getenv("OPENAI_API_KEY"),
-            _max_retries(),
-        ).chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": (
-                        f"Question:\n{question}\n\n"
-                        f"Retrieved evidence:\n{_format_evidence(chunks)}"
-                    ),
-                },
-            ],
+    try:
+        with telemetry.operation("pipeline.generation") as generation_span:
+            response = _generation_client(
+                OpenAI,
+                os.getenv("OPENAI_BASE_URL", DEFAULT_GENERATION_BASE_URL),
+                os.getenv("OPENAI_API_KEY"),
+                _max_retries(),
+            ).chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Question:\n{question}\n\n"
+                            f"Retrieved evidence:\n{_format_evidence(chunks)}"
+                        ),
+                    },
+                ],
+            )
+            finished = time.perf_counter()
+            usage = getattr(response, "usage", None)
+            cost_usd = _estimated_cost(usage, model)
+            total_tokens = _total_tokens(usage)
+            generation_span.set_attributes(
+                {"cost_usd": cost_usd, "generation_tokens": total_tokens}
+            )
+    except BaseException:
+        _record_skipped_stages(
+            ("pipeline.response_validation",), "upstream_failure"
         )
-        finished = time.perf_counter()
-        usage = getattr(response, "usage", None)
-        cost_usd = _estimated_cost(usage, model)
-        total_tokens = _total_tokens(usage)
-        generation_span.set_attributes(
-            {"cost_usd": cost_usd, "generation_tokens": total_tokens}
-        )
+        raise
 
     with telemetry.operation("pipeline.response_validation") as validation_span:
         if not response.choices:

@@ -144,6 +144,73 @@ def test_restricted_best_match_returns_generic_access_denial_without_generation(
     }["pipeline.generation"] == "access_denied"
 
 
+@pytest.mark.parametrize("mode", pipeline.RETRIEVAL_MODES)
+def test_index_open_failure_records_downstream_stages_as_skipped(
+    access_index: tuple[Path, Mock],
+    monkeypatch: MonkeyPatch,
+    mode: str,
+) -> None:
+    manifest, client = access_index
+    monkeypatch.setattr(
+        pipeline,
+        "open_collection",
+        Mock(side_effect=pipeline.IndexNotReadyError("index unavailable")),
+    )
+
+    with pytest.raises(pipeline.IndexNotReadyError):
+        pipeline.answer_question("ZX9 timeout", mode=mode, user="alice")
+
+    records = [
+        json.loads(line)
+        for line in next((manifest.parent / "telemetry").glob("*.jsonl"))
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    skipped = {
+        record["attributes"]["stage"]: record["attributes"]["reason"]
+        for record in records
+        if record["event"] == "operation.skipped"
+    }
+    assert skipped["pipeline.embedding"] == "upstream_failure"
+    assert skipped["pipeline.vector_retrieval"] == "upstream_failure"
+    assert skipped["pipeline.denial_classification"] == "not_applicable"
+    assert skipped["pipeline.generation"] == "upstream_failure"
+    assert skipped["pipeline.response_validation"] == "upstream_failure"
+    keyword_reason = "upstream_failure" if mode == "hybrid" else "not_applicable"
+    assert skipped["pipeline.keyword_search"] == keyword_reason
+    assert skipped["pipeline.fusion"] == keyword_reason
+    client.chat.completions.create.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", pipeline.RETRIEVAL_MODES)
+def test_generation_failure_records_response_validation_as_skipped(
+    access_index: tuple[Path, Mock], mode: str
+) -> None:
+    manifest, client = access_index
+    client.chat.completions.create.side_effect = RuntimeError("provider sentinel")
+
+    with pytest.raises(RuntimeError, match="provider sentinel"):
+        pipeline.answer_question("ZX9 timeout", mode=mode, user="alice")
+
+    records = [
+        json.loads(line)
+        for line in next((manifest.parent / "telemetry").glob("*.jsonl"))
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert {
+        record["attributes"]["reason"]
+        for record in records
+        if record["event"] == "operation.skipped"
+        and record["attributes"]["stage"] == "pipeline.response_validation"
+    } == {"upstream_failure"}
+    assert "pipeline.response_validation" not in {
+        record["operation"]
+        for record in records
+        if record["event"] == "operation.started"
+    }
+
+
 def test_denied_vector_probe_requests_only_distances() -> None:
     collection = Mock()
     collection.query.return_value = {"distances": [[0.1]]}

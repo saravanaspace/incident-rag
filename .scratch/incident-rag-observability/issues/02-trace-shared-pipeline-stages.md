@@ -27,6 +27,6 @@ privacy, concurrency and failure cases; updated the README, verification guide
 and issue map.
 
 Verification: `uv run pytest -q tests/test_pipeline.py tests/test_access.py`
-(81 passed); `make test` (289 passed and strict mypy passed); `git diff --check`
+(100 passed); `make test` (308 passed and strict mypy passed); `git diff --check`
 passed. Provider/API calls were mocked; live question and access-control smoke
 checks were not run.

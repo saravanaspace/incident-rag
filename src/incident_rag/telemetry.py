@@ -106,6 +106,7 @@ _ATTRIBUTE_STRINGS: dict[str, set[str]] = {
         "no_permitted_sources",
         "no_retrieved_chunks",
         "not_applicable",
+        "upstream_failure",
         "results_missing",
         "results_unreadable",
         "saved_progress",
