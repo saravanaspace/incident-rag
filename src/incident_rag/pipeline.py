@@ -14,10 +14,12 @@ from typing import Any, cast
 
 from chromadb import Collection, PersistentClient
 from chromadb.api import ClientAPI
+from chromadb.api.types import Where
 from chromadb.errors import NotFoundError
 from fastembed import TextEmbedding
 from openai import OpenAI
 
+from incident_rag.corpus import MANIFEST_PATH, evaluate_corpus, load_manifest
 from incident_rag.paths import VECTOR_STORE_DIR
 
 TOP_K = 5
@@ -42,6 +44,7 @@ ABSTENTION_MESSAGE = (
     "I couldn't find this in the corpus. The retrieved postmortems do not support "
     "an answer; that does not mean the incident does not exist."
 )
+ACCESS_DENIED_MESSAGE = "Access denied."
 # USD per million tokens for DEFAULT_GENERATION_MODEL; Groq price list, checked 2026-11-30.
 DEFAULT_INPUT_PRICE_PER_M = 0.15
 DEFAULT_OUTPUT_PRICE_PER_M = 0.60
@@ -58,6 +61,14 @@ use outside knowledge.
 
 class IndexNotReadyError(RuntimeError):
     """The local index is missing, empty, or built with another embedding model."""
+
+
+class AccessManifestError(RuntimeError):
+    """The access manifest cannot be read or validated; retrieval is denied."""
+
+
+class AccessDeniedError(RuntimeError):
+    """The user's permitted view does not include material relevant to the question."""
 
 
 @dataclass(frozen=True)
@@ -206,11 +217,12 @@ class _Candidate:
 
 
 def _vector_candidates(
-    collection: Collection, embedding: list[float], n_results: int
+    collection: Collection, embedding: list[float], n_results: int, source_urls: set[str]
 ) -> list[_Candidate]:
     result = collection.query(
         query_embeddings=[cast(Sequence[float], embedding)],
         n_results=n_results,
+        where=cast(Where, {"source_url": {"$in": sorted(source_urls)}}),
         include=["documents", "metadatas", "distances"],
     )
     documents = _first_result_row(result["documents"])
@@ -239,6 +251,23 @@ class _KeywordIndex:
     term_counts: dict[str, Counter[str]]
     document_frequency: Counter[str]
     average_length: float
+
+    def for_sources(self, source_urls: set[str]) -> _KeywordIndex:
+        """Recompute corpus statistics before scoring, never filter a global ranking."""
+        candidates = {
+            id_: candidate
+            for id_, candidate in self.candidates.items()
+            if candidate.metadata.get("source_url") in source_urls
+        }
+        term_counts = {id_: self.term_counts[id_] for id_ in candidates}
+        document_frequency: Counter[str] = Counter()
+        for counts in term_counts.values():
+            document_frequency.update(counts.keys())
+        lengths = [sum(counts.values()) for counts in term_counts.values()]
+        return _KeywordIndex(
+            candidates, term_counts, document_frequency,
+            sum(lengths) / len(lengths) if lengths else 1.0,
+        )
 
     def top(self, query: str, n: int) -> list[_Candidate]:
         terms = set(_tokenize(query))
@@ -392,25 +421,90 @@ def retrieval_mode() -> str:
     return mode
 
 
-def retrieve(question: str, mode: str = DEFAULT_RETRIEVAL_MODE) -> list[RetrievedChunk]:
-    """Return the top `TOP_K` chunks for a question using the given retrieval mode.
+def _source_urls_for_user(user: str | None) -> tuple[set[str], set[str]]:
+    try:
+        report = evaluate_corpus(load_manifest(MANIFEST_PATH))
+    except (OSError, ValueError):
+        raise AccessManifestError(
+            "Cannot read or validate the access manifest; retrieval denied."
+        ) from None
+    if any("allowed_users" in reason for _, reasons in report.rejected for reason in reasons):
+        raise AccessManifestError(
+            "Invalid allowed_users in the access manifest; retrieval denied."
+        )
+    rejected_urls = {candidate.source_url for candidate, _ in report.rejected}
+    documents = [
+        candidate
+        for candidate in report.approved_documents
+        if candidate.source_url not in rejected_urls
+    ]
+    active_user = user or None
+    permitted = {
+        candidate.source_url
+        for candidate in documents
+        if active_user is not None and active_user in candidate.allowed_users
+    }
+    denied = (
+        {candidate.source_url for candidate in documents} - permitted
+        if active_user is not None
+        else set()
+    )
+    return permitted, denied
+
+
+def permitted_source_urls(user: str | None) -> set[str]:
+    return _source_urls_for_user(user)[0]
+
+
+def _best_denied_vector_score(
+    collection: Collection, embedding: list[float], denied_source_urls: set[str]
+) -> float | None:
+    if not denied_source_urls:
+        return None
+    result = collection.query(
+        query_embeddings=[cast(Sequence[float], embedding)],
+        n_results=1,
+        where=cast(Where, {"source_url": {"$in": sorted(denied_source_urls)}}),
+        include=["distances"],
+    )
+    distances = _first_result_row(result["distances"])
+    return 1.0 - cast(float, distances[0]) if distances else None
+
+
+def retrieve(
+    question: str, mode: str = DEFAULT_RETRIEVAL_MODE, user: str | None = None
+) -> list[RetrievedChunk]:
+    """Return the user's top `TOP_K` permitted chunks, reading access on every call.
 
     In `hybrid` mode the score is a reciprocal-rank-fusion score, not a cosine similarity.
+    No user means no access; restricted best matches raise AccessDeniedError. An unreadable
+    or malformed manifest raises AccessManifestError.
     """
     if mode not in RETRIEVAL_MODES:
         raise ValueError(f"unknown retrieval mode {mode!r}; expected one of {RETRIEVAL_MODES}")
+    source_urls, denied_source_urls = _source_urls_for_user(user)
+    if not source_urls:
+        if user and denied_source_urls:
+            raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
+        return []
     collection = open_collection()
     count = collection.count()
     if count == 0:
         raise IndexNotReadyError("The local index is empty; run `make ingest` first.")
     embedding = embed([question])[0]
+    pool = TOP_K if mode == "vector" else min(CANDIDATE_POOL, count)
+    vector_candidates = _vector_candidates(collection, embedding, pool, source_urls)
+    denied_score = _best_denied_vector_score(collection, embedding, denied_source_urls)
+    if denied_score is not None and (
+        not vector_candidates or denied_score > vector_candidates[0].score
+    ):
+        raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
     if mode == "vector":
-        return _to_chunks(_vector_candidates(collection, embedding, TOP_K))
-    pool = min(CANDIDATE_POOL, count)
+        return _to_chunks(vector_candidates)
     fused = _fuse(
         [
-            _vector_candidates(collection, embedding, pool),
-            _keyword_index(collection).top(question, pool),
+            vector_candidates,
+            _keyword_index(collection).for_sources(source_urls).top(question, pool),
         ]
     )
     return _to_chunks(fused[:TOP_K])
@@ -426,14 +520,16 @@ def index_identity() -> dict[str, object]:
     }
 
 
-def answer_question(question: str, mode: str | None = None) -> AnswerResult:
-    """Answer one question independently using the persistent local index."""
+def answer_question(
+    question: str, mode: str | None = None, user: str | None = None
+) -> AnswerResult:
+    """Answer independently using only evidence permitted for this user."""
     if not question.strip():
         raise ValueError("question must not be empty")
 
     mode = mode or retrieval_mode()
     started = time.perf_counter()
-    chunks = retrieve(question, mode)
+    chunks = retrieve(question, mode, user)
     retrieved_at = time.perf_counter()
     retrieval_seconds = retrieved_at - started
     if not chunks:

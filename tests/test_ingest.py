@@ -9,7 +9,9 @@ import incident_rag.pipeline as pipeline
 import pytest
 from chromadb import Collection
 from incident_rag import paths
-from incident_rag.corpus import CandidateDocument, ReuseTerms, SourceFormat, content_hash
+from incident_rag.corpus import (
+    CandidateDocument, ReuseTerms, SourceFormat, content_hash, save_manifest,
+)
 
 TEXT = "Database failover restored service. " * 60  # Several overlapping chunks.
 
@@ -163,9 +165,12 @@ def test_main_refuses_to_ingest_when_gate_is_closed(
 
 
 def test_ingested_chunks_are_retrievable_with_citations(
-    collection: Collection, monkeypatch: pytest.MonkeyPatch
+    collection: Collection, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    document = _document("a")
+    document = _document("a", allowed_users=("alice",))
+    manifest = tmp_path / "manifest.json"
+    save_manifest([document], manifest)
+    monkeypatch.setattr(pipeline, "MANIFEST_PATH", manifest)
     client = _client()
     ingest.ingest([document], collection=collection, load=_loader({document.source_url: TEXT}))
     client.chat.completions.create.return_value = SimpleNamespace(
@@ -173,7 +178,7 @@ def test_ingested_chunks_are_retrievable_with_citations(
     )
     monkeypatch.setattr(pipeline, "OpenAI", Mock(return_value=client))
 
-    result = pipeline.answer_question("What restored service?", mode="vector")
+    result = pipeline.answer_question("What restored service?", mode="vector", user="alice")
 
     assert result.abstained is False
     assert [(c.title, c.company, c.source_url) for c in result.citations] == [

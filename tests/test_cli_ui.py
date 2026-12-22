@@ -1,9 +1,11 @@
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
 import json
 
 import incident_rag.cli as cli
+import incident_rag.corpus as corpus
 import incident_rag.eval_results as eval_results
 import incident_rag.pipeline as pipeline
 import pytest
@@ -26,7 +28,7 @@ def test_cli_prints_answer_and_numbered_citations(
 
     assert cli.main(["How did it recover?"]) == 0
 
-    answer.assert_called_once_with("How did it recover?", mode="hybrid")
+    answer.assert_called_once_with("How did it recover?", mode="hybrid", user=None)
     out = capsys.readouterr().out
     assert "Answer: Failover restored service [1]." in out
     assert "[1] Database Outage — Example Co (https://example.com/pm)" in out
@@ -40,17 +42,35 @@ def test_cli_selects_the_retrieval_mode_by_option_or_environment(
     answer = Mock(return_value=ANSWERED)
     monkeypatch.setattr(cli, "answer_question", answer)
     monkeypatch.delenv("RETRIEVAL_MODE", raising=False)
+    monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
 
     assert cli.main(["Q?", "--retrieval-mode", "hybrid"]) == 0
-    answer.assert_called_with("Q?", mode="hybrid")
+    answer.assert_called_with("Q?", mode="hybrid", user=None)
 
     assert cli.main(["Q?"]) == 0
-    answer.assert_called_with("Q?", mode="hybrid")
+    answer.assert_called_with("Q?", mode="hybrid", user=None)
     monkeypatch.setenv("RETRIEVAL_MODE", "vector")
     assert cli.main(["Q?"]) == 0
-    answer.assert_called_with("Q?", mode="vector")
+    answer.assert_called_with("Q?", mode="vector", user=None)
     assert cli.main(["Q?", "--retrieval-mode", "vector"]) == 0
-    answer.assert_called_with("Q?", mode="vector")
+    answer.assert_called_with("Q?", mode="vector", user=None)
+
+
+def test_cli_forwards_the_user_by_option_or_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer = Mock(return_value=ANSWERED)
+    monkeypatch.setattr(cli, "answer_question", answer)
+    monkeypatch.delenv("RETRIEVAL_MODE", raising=False)
+    monkeypatch.setenv("INCIDENT_RAG_USER", "alice")
+
+    assert cli.main(["Q?"]) == 0
+    assert answer.call_args.kwargs["user"] == "alice"
+    assert cli.main(["Q?", "--user", "bob"]) == 0
+    assert answer.call_args.kwargs["user"] == "bob"
+    monkeypatch.delenv("INCIDENT_RAG_USER")
+    assert cli.main(["Q?"]) == 0
+    assert answer.call_args.kwargs["user"] is None
 
 
 def test_cli_rejects_an_unknown_retrieval_mode(capsys: pytest.CaptureFixture[str]) -> None:
@@ -95,9 +115,76 @@ def test_cli_reports_pipeline_errors_without_a_traceback(
     assert "make ingest" in capsys.readouterr().err
 
 
+def test_cli_reports_generic_access_denial_without_document_details(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "load_manifest_users", Mock(return_value=["alice", "bob"]))
+    monkeypatch.setattr(
+        cli,
+        "answer_question",
+        Mock(side_effect=pipeline.AccessDeniedError(pipeline.ACCESS_DENIED_MESSAGE)),
+    )
+
+    assert cli.main(["Cloudflare question", "--user", "bob"]) == 1
+
+    error = capsys.readouterr().err
+    assert error.strip() == "error: Access denied."
+    assert "Cloudflare" not in error
+    assert "restricted.example" not in error
+
+
+@pytest.mark.parametrize(
+    ("environment_user", "selected"),
+    [(None, None), ("alice", "alice"), ("unknown", None), ("Alice", None)],
+)
+def test_ui_user_selector_uses_manifest_and_environment_with_simulation_caveat(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    environment_user: str | None, selected: str | None,
+) -> None:
+    document = corpus.load_manifest()[0]
+    monkeypatch.setattr(corpus, "load_manifest", Mock(return_value=[
+        replace(document, allowed_users=("zoe", "alice")),
+        replace(document, allowed_users=("alice", "bob")),
+        replace(document, allowed_users=()),
+    ]))
+    if environment_user is None:
+        monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
+    else:
+        monkeypatch.setenv("INCIDENT_RAG_USER", environment_user)
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+
+    assert not app.exception
+    selector = next(s for s in app.selectbox if s.label == "Act as user")
+    assert selector.options == ["(no user)", "alice", "bob", "zoe"]
+    assert selector.value == selected
+    assert any(
+        "test simulation" in c.value.lower()
+        and "not authentication" in c.value.lower()
+        and "production security boundary" in c.value.lower()
+        for c in app.caption
+    )
+
+
+def test_ui_reports_an_invalid_manifest_without_showing_user_choices(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    document = corpus.load_manifest()[0]
+    monkeypatch.setattr(
+        corpus,
+        "load_manifest",
+        Mock(return_value=[replace(document, allowed_users=("alice", 3))]),  # type: ignore[arg-type]
+    )
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+
+    assert not app.exception
+    assert app.error[0].value == "The user selector could not load a valid corpus manifest."
+    assert not any(selector.label == "Act as user" for selector in app.selectbox)
+
+
 def test_ui_shows_answer_citations_chunks_and_answers_questions_independently(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
     answer = Mock(side_effect=[ANSWERED, ABSTAINED])
     monkeypatch.setattr(pipeline, "answer_question", answer)
     monkeypatch.setattr(eval_results, "RESULTS_PATH", tmp_path / "missing.json")
@@ -117,10 +204,63 @@ def test_ui_shows_answer_citations_chunks_and_answers_questions_independently(
         ("How did it recover?",),
         ("Unrelated?",),
     ]
-    assert [call.kwargs for call in answer.call_args_list] == [{"mode": "hybrid"}] * 2
+    assert [call.kwargs for call in answer.call_args_list] == [
+        {"mode": "hybrid", "user": None}
+    ] * 2
     assert [w.value for w in app.warning] == [pipeline.ABSTENTION_MESSAGE]
     assert len(app.expander) == 2
     assert any("Latency: 1.00 s" in c.value and "Estimated cost: $0.000000" in c.value for c in app.caption)
+
+
+@pytest.mark.parametrize(("first_user", "next_user"), [("alice", "bob"), ("alice", None), (None, "alice")])
+def test_ui_switching_users_clears_display_history_and_forwards_only_current_question(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    first_user: str | None, next_user: str | None,
+) -> None:
+    monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
+    answer = Mock(side_effect=[ANSWERED, ABSTAINED])
+    monkeypatch.setattr(pipeline, "answer_question", answer)
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+    selector = next(s for s in app.selectbox if s.label == "Act as user")
+    selector.set_value(first_user).run()
+    app.chat_input[0].set_value("How did it recover?").run()
+    assert not app.exception
+    assert len(app.chat_message) == 2
+    answer.assert_called_once_with("How did it recover?", mode="hybrid", user=first_user)
+
+    next(s for s in app.selectbox if s.label == "Act as user").set_value(next_user).run()
+    assert not app.exception
+    assert not app.chat_message
+    assert not app.expander
+    assert "Failover restored service [1]." not in [m.value for m in app.markdown]
+    answer.assert_called_once()
+
+    app.chat_input[0].set_value("Unrelated?").run()
+    answer.assert_called_with("Unrelated?", mode="hybrid", user=next_user)
+    assert len(app.chat_message) == 2
+    assert [w.value for w in app.warning] == [pipeline.ABSTENTION_MESSAGE]
+    next(s for s in app.selectbox if s.label == "Act as user").set_value(first_user).run()
+    assert not app.chat_message
+    assert not app.expander
+
+
+def test_ui_displays_generic_access_denial_without_document_details(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
+    monkeypatch.setattr(
+        pipeline,
+        "answer_question",
+        Mock(side_effect=pipeline.AccessDeniedError(pipeline.ACCESS_DENIED_MESSAGE)),
+    )
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+    next(s for s in app.selectbox if s.label == "Act as user").set_value("bob").run()
+    app.chat_input[0].set_value("Cloudflare question").run()
+
+    assert not app.exception
+    assert app.error[0].value == pipeline.ACCESS_DENIED_MESSAGE
+    assert "Cloudflare" not in app.error[0].value
+    assert "restricted.example" not in app.error[0].value
 
 
 def _eval_app(monkeypatch: pytest.MonkeyPatch, path: Path) -> AppTest:
@@ -180,6 +320,17 @@ def test_ui_eval_tab_shows_both_modes_misses_partial_and_approximate_label(
         "metric": "judge.correctness (approximate)", "vector": "1.500", "hybrid": "1.500"
     } in tables[0]
     assert tables[-1] == [{"id": "q1", "category": "factual", "vector": "MISS", "hybrid": "hit (rank 1)"}]
+
+
+def test_ui_eval_tab_shows_the_recorded_run_user_only_when_present(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    results = tmp_path / "r.json"
+    results.write_text(json.dumps({"status": "complete", "user": "alice", "modes": {"vector": _body(True)}}))
+    assert any("alice" in c.value for c in _eval_app(monkeypatch, results).caption)
+
+    results.write_text(json.dumps({"status": "complete", "modes": {"vector": _body(True)}}))
+    assert not any("Run as user" in c.value for c in _eval_app(monkeypatch, results).caption)
 
 
 def _mode_body(hit_rate: float, abstention: float, correctness: float) -> dict[str, object]:

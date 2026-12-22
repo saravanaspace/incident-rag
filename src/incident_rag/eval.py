@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
+from functools import partial
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -123,6 +125,12 @@ def load_eval_set(
     return questions
 
 
+def inaccessible_question_ids(questions: Sequence[EvalQuestion], user: str) -> list[str]:
+    """IDs of questions whose expected sources the user cannot see; never titles or content."""
+    permitted = pipeline.permitted_source_urls(user)
+    return [q.id for q in questions if any(s not in permitted for s in q.expected_sources)]
+
+
 def format_summary(questions: Sequence[EvalQuestion]) -> str:
     counts = Counter(q.category for q in questions)
     lines = [f"Eval set: {len(questions)} questions"]
@@ -132,6 +140,18 @@ def format_summary(questions: Sequence[EvalQuestion]) -> str:
 
 def _distinct_sources(chunks: Sequence[pipeline.RetrievedChunk]) -> list[str]:
     return list(dict.fromkeys(c.citation.source_url for c in chunks))
+
+
+def _retrieve_for_eval(
+    retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]],
+    question: str,
+    mode: str,
+) -> list[pipeline.RetrievedChunk]:
+    """Treat explicit access denial as an empty result in retrieval metrics."""
+    try:
+        return list(retrieve(question, mode))
+    except pipeline.AccessDeniedError:
+        return []
 
 
 def _mean(values: Sequence[float]) -> float | None:
@@ -146,6 +166,15 @@ def _category_metrics(rows: Sequence[dict[str, Any]], coverage: bool = False) ->
     if coverage:
         metrics["source_coverage"] = _mean([r["coverage"] for r in rows])
     return metrics
+
+
+def _require_scoring_user(user: str | None) -> str:
+    if user is None or not user.strip():
+        raise ValueError(
+            "A scoring run needs an explicit user; pass user=... "
+            "(no user would score an empty view)."
+        )
+    return user
 
 
 def _settings() -> dict[str, Any]:
@@ -164,13 +193,16 @@ def run_retrieval_eval(
     eval_path: Path = EVAL_SET_PATH,
     results_path: Path | None = None,
     mode: str = pipeline.DEFAULT_RETRIEVAL_MODE,
-    retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] = pipeline.retrieve,
+    user: str | None = None,
+    retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] | None = None,
 ) -> dict[str, Any]:
-    """Score the Retrieval step only; generation is never invoked."""
+    """Score the Retrieval step only, as `user`; generation is never invoked."""
+    user = _require_scoring_user(user)
+    retrieve = retrieve or partial(pipeline.retrieve, user=user)
     rows: list[dict[str, Any]] = []
     unanswerable: list[dict[str, Any]] = []
     for question in questions:
-        sources = _distinct_sources(retrieve(question.question, mode))
+        sources = _distinct_sources(_retrieve_for_eval(retrieve, question.question, mode))
         if question.category is Category.UNANSWERABLE:
             unanswerable.append({"id": question.id, "retrieved_sources": sources})
             continue
@@ -211,6 +243,7 @@ def run_retrieval_eval(
         },
         "index": pipeline.index_identity(),
         "mode": mode,
+        "user": user,
         "settings": _settings(),
         "metrics": metrics,
         "questions": rows,
@@ -240,11 +273,16 @@ def run_retrieval_comparison(
     eval_path: Path = EVAL_SET_PATH,
     results_path: Path | None = None,
     modes: Sequence[str] = pipeline.RETRIEVAL_MODES,
-    retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] = pipeline.retrieve,
+    user: str | None = None,
+    retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] | None = None,
 ) -> dict[str, Any]:
     """Score the Retrieval step of every mode over the same questions; generation never runs."""
+    user = _require_scoring_user(user)
     results = _combine(
-        [run_retrieval_eval(questions, eval_path=eval_path, mode=m, retrieve=retrieve) for m in modes]
+        [
+            run_retrieval_eval(questions, eval_path=eval_path, mode=m, user=user, retrieve=retrieve)
+            for m in modes
+        ]
     )
     _write(results, results_path)
     return results
@@ -308,7 +346,9 @@ def _judge_metrics(
 
 
 def _manifest_hash() -> str:
-    pairs = sorted((d.source_url, d.content_sha256) for d in load_manifest())
+    pairs = sorted(
+        (d.source_url, d.content_sha256, sorted(d.allowed_users)) for d in load_manifest()
+    )
     return hashlib.sha256(json.dumps(pairs).encode("utf-8")).hexdigest()
 
 
@@ -316,12 +356,13 @@ def _text_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-def _run_configuration(eval_path: Path, modes: Sequence[str]) -> dict[str, Any]:
+def _run_configuration(eval_path: Path, modes: Sequence[str], user: str) -> dict[str, Any]:
     generation = pipeline.generation_model()
     judge_name = judge_mod.judge_model()
     return {
         "eval_set": hashlib.sha256(eval_path.read_bytes()).hexdigest(),
         "manifest": _manifest_hash(),
+        "user": user,
         "index": pipeline.index_identity(),
         "modes": list(modes),
         "settings": _settings(),
@@ -418,7 +459,8 @@ def run_answer_eval(
     progress_path: Path | None = None,
     fresh: bool = False,
     modes: Sequence[str] = (pipeline.DEFAULT_RETRIEVAL_MODE,),
-    retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] = pipeline.retrieve,
+    user: str | None = None,
+    retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] | None = None,
     answer: Callable[[str, str], pipeline.AnswerResult] | None = None,
     judge: Callable[..., judge_mod.JudgeResult] | None = None,
     pacer: pacing.Pacer | None = None,
@@ -431,9 +473,11 @@ def run_answer_eval(
     reuses them instead of repeating provider calls. When a later mode retrieves the same
     chunks in the same order as an earlier one, that answer and judgement are reused.
     """
-    answer = answer or (lambda text, mode: pipeline.answer_question(text, mode=mode))
+    user = _require_scoring_user(user)
+    retrieve = retrieve or partial(pipeline.retrieve, user=user)
+    answer = answer or (lambda text, mode: pipeline.answer_question(text, mode=mode, user=user))
     judge = judge or judge_mod.judge_answer
-    configuration = _run_configuration(eval_path, modes)
+    configuration = _run_configuration(eval_path, modes, user)
     models = configuration["models"]
     store = eval_progress.ProgressStore(
         progress_path, eval_progress.fingerprint(configuration), fresh=fresh
@@ -453,7 +497,7 @@ def run_answer_eval(
         if saved is not None:
             chunks = [eval_progress.chunk_from_dict(c) for c in saved["chunks"]]
         else:
-            chunks = list(retrieve(text, retrieval_mode))
+            chunks = _retrieve_for_eval(retrieve, text, retrieval_mode)
             store.put(
                 retrieval_mode,
                 "retrieval",
@@ -464,7 +508,9 @@ def run_answer_eval(
         return chunks
 
     retrieval_results = [
-        run_retrieval_eval(questions, eval_path=eval_path, mode=m, retrieve=recording_retrieve)
+        run_retrieval_eval(
+            questions, eval_path=eval_path, mode=m, user=user, retrieve=recording_retrieve
+        )
         for m in modes
     ]
     if announce:
@@ -729,6 +775,11 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
         default=list(pipeline.RETRIEVAL_MODES),
         help="retrieval modes to compare (default: all)",
     )
+    parser.add_argument(
+        "--user",
+        default=os.getenv("INCIDENT_RAG_USER") or None,
+        help="user to run as (default: $INCIDENT_RAG_USER); required for scoring runs",
+    )
     args = parser.parse_args(argv)
     modes = list(dict.fromkeys(args.modes))
     try:
@@ -739,12 +790,32 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
     print(format_summary(questions))
     if args.validate_only:
         return 0
+    user: str | None = args.user
+    if not user:
+        print(
+            "error: a scoring run needs a user; pass --user or set INCIDENT_RAG_USER "
+            "(no user would score an empty view)",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        blocked = inaccessible_question_ids(questions, user)
+    except pipeline.AccessManifestError as error:
+        print(error, file=sys.stderr)
+        return 1
+    if blocked:
+        print(
+            f"warning: user {user!r} cannot access the expected sources of "
+            f"{len(blocked)} question(s); their scores reflect the restriction, not retrieval "
+            f"quality: {', '.join(blocked)}",
+            file=sys.stderr,
+        )
     if args.retrieval_only:
         try:
             results = run_retrieval_comparison(
-                questions, eval_path=args.path, results_path=RESULTS_PATH, modes=modes
+                questions, eval_path=args.path, results_path=RESULTS_PATH, modes=modes, user=user
             )
-        except pipeline.IndexNotReadyError as error:
+        except (pipeline.IndexNotReadyError, pipeline.AccessManifestError) as error:
             print(error, file=sys.stderr)
             return 1
         print(format_comparison_report(results))
@@ -758,9 +829,10 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
             progress_path=PROGRESS_PATH,
             fresh=args.fresh,
             modes=modes,
+            user=user,
             announce=print,
         )
-    except pipeline.IndexNotReadyError as error:
+    except (pipeline.IndexNotReadyError, pipeline.AccessManifestError) as error:
         print(error, file=sys.stderr)
         return 1
     print(format_comparison_report(results))

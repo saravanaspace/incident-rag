@@ -1,11 +1,17 @@
 import json
 from collections import Counter
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
 import incident_rag.eval as evalset
+import incident_rag.pipeline as pipeline
 import pytest
-from incident_rag.corpus import load_manifest
+from incident_rag.corpus import (
+    CandidateDocument, ReuseTerms, SourceFormat, load_manifest, save_manifest,
+)
+from incident_rag.pipeline import retrieve
 
 KNOWN = frozenset({"https://a.example/1", "https://a.example/2", "https://a.example/3"})
 
@@ -107,6 +113,34 @@ def test_main_fails_with_the_validation_message(
     assert "needs at least 1 expected source" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "run",
+    [
+        evalset.run_retrieval_eval,
+        evalset.run_retrieval_comparison,
+        evalset.run_answer_eval,
+    ],
+)
+@pytest.mark.parametrize("user", ["omitted", None, ""])
+def test_scoring_runs_reject_missing_user_before_accessing_index(
+    run: Any,
+    user: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def reject_access(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("scoring started before the user was validated")
+
+    monkeypatch.setattr(pipeline, "index_identity", reject_access)
+    monkeypatch.setattr(pipeline, "generation_model", reject_access)
+    kwargs: dict[str, Any] = {"eval_path": tmp_path / "unused.json"}
+    if user != "omitted":
+        kwargs["user"] = user
+
+    with pytest.raises(ValueError, match="explicit user"):
+        run([], **kwargs)
+
+
 def test_committed_eval_set_is_valid_against_the_manifest() -> None:
     questions = evalset.load_eval_set(
         known_sources=frozenset(d.source_url for d in load_manifest())
@@ -136,6 +170,17 @@ VECTORS = {
 def index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import incident_rag.pipeline as pipeline
 
+    manifest = tmp_path / "manifest.json"
+    save_manifest([
+        CandidateDocument(
+            title=name, company=name, source_url=url, reuse_terms=ReuseTerms(),
+            format=SourceFormat.MARKDOWN, language="en",
+            retrieved_at="2026-01-01T00:00:00+00:00", content_sha256="a" * 64,
+            allowed_users=("alice",),
+        )
+        for name, url in SRC.items()
+    ], manifest)
+    monkeypatch.setattr(pipeline, "MANIFEST_PATH", manifest)
     monkeypatch.setattr(pipeline, "VECTOR_STORE_DIR", tmp_path / "chroma")
     monkeypatch.setattr(pipeline, "embed", lambda texts: [VECTORS[t] for t in texts])
     collection = pipeline.open_collection(create=True)
@@ -183,6 +228,8 @@ def test_retrieval_only_scores_distinct_sources_and_writes_latest_file(
         eval_path=eval_path,
         results_path=results_path,
         mode="vector",
+        user="alice",
+        retrieve=partial(retrieve, user="alice"),
     )
 
     metrics = results["metrics"]
@@ -213,7 +260,7 @@ def test_main_retrieval_only_runs_without_generation_key(
     monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
 
     code = evalset.main(
-        ["--retrieval-only", "--path", str(_synthetic_set(tmp_path))],
+        ["--retrieval-only", "--user", "alice", "--path", str(_synthetic_set(tmp_path))],
         known_sources=set(SRC.values()),
     )
 
@@ -305,6 +352,8 @@ def _run(
         eval_path=eval_path,
         results_path=tmp_path / "latest.json",
         answer=answer,
+        user="alice",
+        retrieve=partial(retrieve, user="alice"),
         judge=judge,
         pacer=Pacer(rpm, tpm, budget, clock=clock, sleep=clock.sleep),
         judge_pacer=Pacer(
@@ -391,7 +440,7 @@ def test_plain_main_runs_the_answer_level_pass_and_exits_nonzero_when_incomplete
 ) -> None:
     import incident_rag.pipeline as pipeline
 
-    def answer(question: str, mode: str = "vector") -> Any:
+    def answer(question: str, mode: str = "vector", user: str | None = None) -> Any:
         if question == "near c":
             raise RuntimeError("provider down")
         return _answer(False)
@@ -403,7 +452,10 @@ def test_plain_main_runs_the_answer_level_pass_and_exits_nonzero_when_incomplete
     monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
     monkeypatch.setattr(evalset, "PROGRESS_PATH", tmp_path / "progress.json")
 
-    code = evalset.main(["--path", str(_synthetic_set(tmp_path))], known_sources=set(SRC.values()))
+    code = evalset.main(
+        ["--user", "alice", "--path", str(_synthetic_set(tmp_path))],
+        known_sources=set(SRC.values()),
+    )
 
     out = capsys.readouterr().out
     assert code == 2
@@ -598,6 +650,8 @@ def test_hybrid_scores_strictly_higher_than_vector_on_an_exact_keyword_question(
         evalset.load_eval_set(eval_path, known_sources=set(SRC.values())),
         eval_path=eval_path,
         results_path=tmp_path / "latest.json",
+        user="alice",
+        retrieve=partial(retrieve, user="alice"),
     )
 
     modes = results["modes"]
@@ -726,3 +780,70 @@ def test_question_comparison_normalises_missing_mode_results(tmp_path: Path) -> 
     ]
     report = evalset.format_comparison_report(results)
     assert "factual" in report and "unanswerable" in report
+
+
+# --- user argument -------------------------------------------------------
+
+
+def test_main_rejects_a_scoring_run_without_a_user_but_validates_without_one(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
+    monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
+    path = str(_synthetic_set(tmp_path))
+    known = set(SRC.values())
+
+    for extra in ([], ["--retrieval-only"]):
+        assert evalset.main(["--path", path, *extra], known_sources=known) == 1
+        assert "--user" in capsys.readouterr().err
+    assert not (tmp_path / "latest.json").exists()
+    assert evalset.main(["--path", path, "--validate-only"], known_sources=known) == 0
+
+
+def test_retrieval_only_records_the_user_from_option_or_environment(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
+    path = str(_synthetic_set(tmp_path))
+    known = set(SRC.values())
+
+    monkeypatch.setenv("INCIDENT_RAG_USER", "alice")
+    assert evalset.main(["--retrieval-only", "--path", path], known_sources=known) == 0
+    assert json.loads((tmp_path / "latest.json").read_text())["user"] == "alice"
+    assert evalset.main(["--retrieval-only", "--user", "bob", "--path", path], known_sources=known) == 0
+    saved = json.loads((tmp_path / "latest.json").read_text())
+    assert saved["user"] == "bob"
+    assert all(not r["hit"] for m in saved["modes"].values() for r in m["questions"])
+
+
+def test_run_user_is_recorded_and_separates_resumable_progress(tmp_path: Path, index: None) -> None:
+    results, calls, _ = _run(tmp_path, {}, progress=True)
+    assert results["user"] == "alice" and len(calls) == 5
+
+    assert _run(tmp_path, {}, progress=True)[1] == []
+    other = evalset._run_configuration(_synthetic_set(tmp_path), ("vector",), "bob")
+    same = evalset._run_configuration(_synthetic_set(tmp_path), ("vector",), "alice")
+    from incident_rag.eval_progress import fingerprint
+    assert fingerprint(other) != fingerprint(same)
+
+
+def test_permission_edit_changes_the_run_fingerprint(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = evalset._manifest_hash()
+    edited = [replace(d, allowed_users=("zed",)) for d in load_manifest()]
+    monkeypatch.setattr(evalset, "load_manifest", lambda: edited)
+    assert evalset._manifest_hash() != before
+
+
+def test_main_warns_with_ids_only_when_the_user_cannot_see_expected_sources(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
+    evalset.main(
+        ["--retrieval-only", "--user", "bob", "--path", str(_synthetic_set(tmp_path))],
+        known_sources=set(SRC.values()),
+    )
+    err = capsys.readouterr().err
+    assert "f1" in err and "cannot access" in err
+    assert not any(url in err for url in SRC.values())
