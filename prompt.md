@@ -23,8 +23,9 @@ Constraints: type hints, small modules, focused tests, and a Makefile with `make
 
 ## Approved follow-on: operational logging and tracing
 
-Approved on 2026-12-22; not yet implemented. When implementing or reviewing
-observability, read the [approved feature spec](.scratch/incident-rag-observability/spec.md)
+Approved on 2026-12-22; issue 01 is implemented and issues 02–07 remain pending.
+When implementing or reviewing observability, read the
+[approved feature spec](.scratch/incident-rag-observability/spec.md)
 and work the available frontier in its
 [seven-ticket map](.scratch/incident-rag-observability/map.md). The spec is
 authoritative for exact contracts and limits; the earlier phases remain unchanged.
@@ -60,7 +61,7 @@ authoritative for exact contracts and limits; the earlier phases remain unchange
   without adding per-attempt instrumentation or changing retry policy.
 
 Use the confirmed public pipeline/workflow test seams and the
-[observability acceptance checks](docs/agents/verification.md#observability-acceptance-planned).
+[observability acceptance checks](docs/agents/verification.md#observability-acceptance).
 Document implemented coverage incrementally and report offline tests and live
 versus mocked smoke evidence honestly. This feature is not content replay,
 durable audit logging, a dashboard, a hosted service or an exporter. Keep

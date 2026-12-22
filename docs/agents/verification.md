@@ -38,12 +38,12 @@ Save a screenshot under `docs/evidence/`, stop any server you started, and never
 
 LLM answers vary between runs. Before calling a changed answer a regression, rerun the previous commit on the same question.
 
-## Observability acceptance (planned)
+## Observability acceptance
 
-Operational logging and tracing are approved but not implemented. Apply these
-checks as the corresponding
+Issue 01 implements the shared recorder and CLI question root traces. Issues
+02–07 remain pending. Apply the remaining checks as the corresponding
 [implementation tickets](../../.scratch/incident-rag-observability/map.md) land;
-this checklist is not evidence that the feature works today. Use the
+this checklist is not evidence that unimplemented workflows work. Use the
 [approved spec](../../.scratch/incident-rag-observability/spec.md) for exact
 configuration, schema and storage contracts. Historical acceptance reports stay
 historical; report new evidence against the implemented slices.

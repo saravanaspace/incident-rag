@@ -128,7 +128,8 @@ def test_cli_reports_generic_access_denial_without_document_details(
     assert cli.main(["Cloudflare question", "--user", "bob"]) == 1
 
     error = capsys.readouterr().err
-    assert error.strip() == "error: Access denied."
+    assert error.splitlines()[-1] == "error: Access denied."
+    assert error.splitlines()[0].startswith("Trace ID: ")
     assert "Cloudflare" not in error
     assert "restricted.example" not in error
 

@@ -9,6 +9,7 @@ from collections.abc import Sequence
 
 from openai import OpenAIError
 
+from incident_rag import telemetry
 from incident_rag.corpus import load_manifest_users
 from incident_rag.pipeline import (
     RETRIEVAL_MODES,
@@ -42,23 +43,41 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="user to act as (default: $INCIDENT_RAG_USER, else no user, who sees nothing)",
     )
     args = parser.parse_args(argv)
-    if args.user:
-        try:
-            if args.user not in load_manifest_users():
-                print(
-                    f"warning: user {args.user!r} is not in the manifest (matching is "
-                    "exact and case-sensitive); nothing is accessible",
-                    file=sys.stderr,
-                )
-        except (OSError, ValueError):
-            pass  # retrieval reports an unreadable manifest itself
     try:
-        result = answer_question(
-            args.question, mode=args.retrieval_mode or retrieval_mode(), user=args.user
-        )
-    except (ValueError, RuntimeError, OpenAIError) as error:
-        print(f"error: {error}", file=sys.stderr)
+        telemetry.initialize()
+    except telemetry.TelemetryConfigurationError:
+        print("error: Telemetry configuration is invalid.", file=sys.stderr)
         return 1
+
+    with telemetry.operation(
+        "cli.question",
+        {"user_present": bool(args.user)},
+        expose_id=True,
+    ) as span:
+        if args.user:
+            try:
+                if args.user not in load_manifest_users():
+                    print(
+                        f"warning: user {args.user!r} is not in the manifest (matching is "
+                        "exact and case-sensitive); nothing is accessible",
+                        file=sys.stderr,
+                    )
+            except (OSError, ValueError):
+                pass  # retrieval reports an unreadable manifest itself
+        try:
+            mode = args.retrieval_mode or retrieval_mode()
+            span.set_attributes({"retrieval_mode": mode})
+            result = answer_question(
+                args.question, mode=mode, user=args.user
+            )
+        except (ValueError, RuntimeError, OpenAIError) as error:
+            span.set_outcome(
+                "denied" if type(error).__name__ == "AccessDeniedError" else "error"
+            )
+            span.set_error(error)
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        span.set_outcome("abstained" if result.abstained else "success")
     print(format_result(result))
     return 0
 

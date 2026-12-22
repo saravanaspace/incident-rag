@@ -26,7 +26,7 @@ The user selector is a simulation for testing, **not authentication**. Details:
 - [Commands](#commands)
 - [Configuration](#configuration)
 - [Architecture](#architecture)
-- [Operational logging and tracing (approved, not implemented)](#operational-logging-and-tracing-approved-not-implemented)
+- [Operational logging and tracing](#operational-logging-and-tracing)
 - [Screenshots](#screenshots)
 - [Evaluation results](#evaluation-results)
 - [What failed](#what-failed)
@@ -99,6 +99,9 @@ Set variables in `.env` (copy [`.env.example`](.env.example)) or in the environm
 | `INCIDENT_RAG_USER` | User for `ask`, `eval` and the UI default, matched exactly (case-sensitive); a simulation, not authentication. Unset means no user: nothing is accessible, `ask` abstains, and `eval` scoring runs refuse to start | none |
 | `RETRIEVAL_MODE` | Default retrieval mode for `ask` and `ui`: `vector` or `hybrid` (`make eval` always runs both unless `--modes` is given) | `hybrid` |
 | `EMBEDDING_MODEL` | Local [fastembed](https://github.com/qdrant/fastembed) embedding model | `BAAI/bge-small-en-v1.5` |
+| `INCIDENT_RAG_TELEMETRY_ENABLED` | Enables local application operational logs; accepts exactly lowercase `true` or `false`. `false` disables files, records, IDs and telemetry warnings and ignores the other telemetry settings | `true` |
+| `INCIDENT_RAG_LOG_LEVEL` | Additional diagnostic threshold (`DEBUG`, `INFO`, `WARNING`, `ERROR`); lifecycle records remain enabled at every threshold and DEBUG never captures payloads | `INFO` |
+| `INCIDENT_RAG_LOG_DIR` | Directory for process-specific local JSON Lines streams | `data/telemetry/` |
 
 `make eval` saves progress to `data/eval-progress.json` after each completed
 stage and resumes it on rerun when the run configuration (eval set, corpus and
@@ -259,76 +262,49 @@ follow first retrieval and are shared by the prompt, CLI and UI.
 comparison without lowering hit rate or MRR ([ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md)).
 Set `RETRIEVAL_MODE=vector` or pass `--retrieval-mode vector` for vector only.
 
-## Operational logging and tracing (approved, not implemented)
+## Operational logging and tracing
 
-**Status: design approved on 2026-12-22; implementation has not started.**
-The current app reports latency, estimated cost and command errors, but does not
-yet emit the operational records or trace IDs described here. The
-[approved spec](.scratch/incident-rag-observability/spec.md) defines the behavior;
-the [seven-ticket map](.scratch/incident-rag-observability/map.md) records its
-implementation slices and blockers. Ticket 01 can start immediately.
+Issue 01 implements the shared recorder and root traces for CLI questions. The
+remaining coverage is being delivered in dependency order; see the
+[seven-ticket map](.scratch/incident-rag-observability/map.md) and
+[approved spec](.scratch/incident-rag-observability/spec.md). In particular,
+inner pipeline stages and the UI, corpus, ingestion and evaluation workflows
+are not yet traced.
 
-The approved feature will:
+Telemetry is enabled by default and stays on the local machine. A CLI question
+prints one `Trace ID: ...` line to stderr after its root start record is written;
+answer stdout and existing exit behavior are unchanged. Set
+`INCIDENT_RAG_TELEMETRY_ENABLED=false` to turn recording off. Active settings
+are read once per process; malformed values fail before the question starts.
+If the validly configured sink cannot be opened or written, the app warns once,
+continues the question, and stops attempting telemetry until restart. A trace ID
+printed before a later sink failure may refer to an incomplete trace.
 
-- Trace CLI/UI questions, corpus verification, Candidate discovery, ingestion,
-  retrieval-only and answer/Judge evaluation, pacing, progress persistence and
-  evaluation-results loading through one shared telemetry mechanism.
-- Correlate each operation with executed child stages, UTC timestamps, durations,
-  safe counters and distinct answer, Abstention, denial, error, partial and
-  cancellation outcomes. Skipped/reused work gets explanatory events, not
-  fabricated provider calls.
-- Print one `Trace ID: ...` line on stderr for each top-level CLI workflow after
-  recording starts, leaving answer stdout unchanged. The UI will show an ID
-  beside each submitted question's outcome, including denials/errors, and clear
-  associations when the simulated User changes.
-- Keep operational records local and payload-free at every verbosity: no
-  questions, answers, prompts, retrieved text, embeddings, document/User
-  identifiers, source hashes/URLs, credentials, headers, raw exception messages
-  or provider bodies. Safe application stack locations are allowed. This
-  restriction does not sanitize existing output emitted independently by
-  dependencies.
-- Record each evaluation invocation with a fresh trace, label saved/cross-mode
-  reuse and count only newly executed provider work toward newly incurred usage
-  and cost. Existing evaluation results, scoring and cache schemas stay unchanged.
+Each process writes UTF-8 JSON Lines to a uniquely named file under
+`data/telemetry/` by default. Records are allowlisted and exclude questions,
+answers, prompts, evidence, document and User identifiers, URLs, secrets,
+provider bodies and raw exception text at every diagnostic level. This does not
+sanitize independent output from third-party dependencies.
 
-### Planned settings
+Streams are written synchronously, rotate at 5 MiB with four backups, and are
+bounded to approximately 25 MiB plus one record per process. Individual
+records are limited to 16 KiB. New telemetry directories/files use owner-only
+permissions where supported; restrict access to any pre-existing or custom
+directory yourself. Rotation is not a global disk quota: remove old process
+streams manually when no longer needed. Synchronous writes can add local I/O
+latency. Crashes, rotation and sink failures can leave incomplete traces, so
+these diagnostics are best-effort and are not an audit log.
 
-These settings **do not take effect yet**. They are separate from the live
-[Configuration](#configuration) table and [`.env.example`](.env.example) until
-the corresponding implementation lands.
+To inspect a CLI trace, filter the JSONL stream by its stderr ID, for example:
 
-| Planned variable | Approved behavior | Planned default |
-| --- | --- | --- |
-| `INCIDENT_RAG_TELEMETRY_ENABLED` | Exactly lowercase `true` or `false`; OFF disables records, files, trace-ID indicators and telemetry warnings, and bypasses unused directory/level validation | `true` |
-| `INCIDENT_RAG_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR`; filters extra diagnostics, never lifecycle or required skip/reuse records; DEBUG still excludes payloads | `INFO` |
-| `INCIDENT_RAG_LOG_DIR` | Local directory for process-specific UTF-8 JSON Lines streams | Project's `data/telemetry/` directory |
+```sh
+jq -c --arg id "$TRACE_ID" 'select(.trace_id == $id)' "$LOG_FILE"
+```
 
-Settings will be read once at first workflow initialization and fixed until
-restart. Malformed active settings will fail explicitly before workflow work;
-filesystem failures will instead warn once and disable recording until restart,
-while preserving the application's original result or error. The UI will keep
-recording-unavailable status visible across reruns. An already exposed trace ID
-may then identify an incomplete trace, not successful delivery.
-
-Writes will be synchronous and thread-safe, with owner-only creation permissions
-where supported. Each process stream will rotate at 5 MiB with four backups
-(approximately 25 MiB plus at most one bounded record); each record is limited
-to 16 KiB. **This is not a total disk quota:** streams left by earlier processes
-need manual cleanup. The implementation must exclude the default log directory
-from version control; custom directories remain the operator's responsibility.
-
-After implementation, use the displayed ID to filter a chosen JSONL stream's
-`trace_id` field with a standard JSON tool. No dashboard or dedicated trace-query
-command is planned. Crashes, sink failures and rotation can leave incomplete
-traces, and synchronous writes can add local I/O latency. Provider timings will
-include SDK retries without showing individual attempts. This is operational
-diagnostics, **not an audit log**, a hosted telemetry service, a metrics server
-or an OpenTelemetry export guarantee.
-
-Acceptance guidance is in
-[verification and review](docs/agents/verification.md#observability-acceptance-planned).
-The shared pipeline remains the main test seam, with existing workflow and
-Streamlit tests covering their entry points; tests remain offline.
+The shared pipeline remains the agreed behavior seam, with offline tests using
+the existing workflow boundaries. See
+[verification and review](docs/agents/verification.md#observability-acceptance)
+for the acceptance criteria for the remaining tickets.
 
 ## Screenshots
 
@@ -547,10 +523,10 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
   Incremental indexing, PII handling and an audit log were not specified or built.
 - **Phase 4 (this write-up): implemented, pending review.** The README rewrite, with no change to
   application behaviour; acceptance report: [`docs/evidence/phase4-acceptance.md`](docs/evidence/phase4-acceptance.md). Spec: [`.scratch/incident-rag-phase4/spec.md`](.scratch/incident-rag-phase4/spec.md).
-- **Operational logging and tracing: approved, not implemented.** The follow-on
-  covers existing workflows without changing retrieval, Access control or
-  evaluation scoring. [Spec](.scratch/incident-rag-observability/spec.md);
-  [seven implementation tickets and dependencies](.scratch/incident-rag-observability/map.md).
+- **Operational logging and tracing: in progress.** Issue 01 provides the
+  payload-free recorder and CLI question root traces; inner stages and other
+  workflows remain tracked by the
+  [seven implementation tickets](.scratch/incident-rag-observability/map.md).
   This does not implement the audit log deferred by Phase 3.
 
 Further reading:
