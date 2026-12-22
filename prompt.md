@@ -20,3 +20,48 @@ Phase 3 (optional stretch goals; split by user decision, 2026-12-18: Phase 3a im
 Phase 4 (docs): Write a README with setup, architecture diagram, UI screenshots or a GIF, evaluation results, what failed, tradeoffs, and a brief "scaling further" section.
 
 Constraints: type hints, small modules, focused tests, and a Makefile with `make ingest`, `make ask`, `make eval`, `make test`, and `make ui`. No hardcoded API keys; use environment variables and document required setup. Keep the UI simple with default Streamlit styling. No authentication or separate application database; a local vector index and eval output files are fine. Commit after each approved phase.
+
+## Approved follow-on: operational logging and tracing
+
+Approved on 2026-12-22; not yet implemented. When implementing or reviewing
+observability, read the [approved feature spec](.scratch/incident-rag-observability/spec.md)
+and work the available frontier in its
+[seven-ticket map](.scratch/incident-rag-observability/map.md). The spec is
+authoritative for exact contracts and limits; the earlier phases remain unchanged.
+
+- Provide local operational diagnostics across CLI/UI questions, corpus
+  verification, Candidate discovery, ingestion, retrieval-only and answer/Judge
+  evaluation, pacing, progress persistence and evaluation-results loading.
+- Use a small shared standard-library telemetry mechanism with correlated
+  operation/stage records. Trace executed work, explain skipped/reused work with
+  events, and preserve Independent questions, retrieval behavior, Access control,
+  provider-call counts, evaluation scoring and existing result/progress schemas.
+- Keep records payload-free at every verbosity, including DEBUG and errors.
+  Exclude content, document/User identifiers, source hashes/URLs, credentials,
+  headers, raw exception messages, provider bodies and absolute paths; use safe
+  fixed categories, counters and application stack locations instead.
+- Expose one recorded root trace ID on CLI stderr and per-submission IDs in the
+  UI, including unsuccessful outcomes. Preserve answer stdout and clear UI trace
+  associations with the existing User-specific history.
+- Enable recording by default with an explicit OFF switch. Diagnostic severity
+  filters extra messages, not lifecycle or required skip/reuse records. Settings
+  are fixed from first workflow initialization until restart. Validate active
+  settings before workflow side effects; OFF bypasses unused settings.
+- Persist bounded, process-isolated local JSONL with synchronous thread-safe
+  writes and restrictive creation permissions. Rotation bounds each process
+  stream, not the directory across runs; document manual cleanup and exclude
+  generated telemetry from version control.
+- On a sink failure, warn once and continue the primary operation with recording
+  disabled until restart. Keep UI unavailability visible and label any exposed
+  trace as potentially incomplete. Preserve original application errors.
+- Give resumed evaluation invocations fresh traces. Label reuse without
+  fabricating provider spans or counting saved/shared usage and cost as newly
+  incurred. Time application-level provider calls, including SDK retry time,
+  without adding per-attempt instrumentation or changing retry policy.
+
+Use the confirmed public pipeline/workflow test seams and the
+[observability acceptance checks](docs/agents/verification.md#observability-acceptance-planned).
+Document implemented coverage incrementally and report offline tests and live
+versus mocked smoke evidence honestly. This feature is not content replay,
+durable audit logging, a dashboard, a hosted service or an exporter. Keep
+unimplemented settings out of live setup instructions.
