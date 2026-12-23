@@ -53,6 +53,7 @@ _ATTRIBUTE_KEYS = {
     "added_chunk_count",
     "answer_count",
     "answer_cost_usd",
+    "answer_reuse_count",
     "answer_tokens",
     "batch_size",
     "candidate_count",
@@ -65,18 +66,23 @@ _ATTRIBUTE_KEYS = {
     "duration_ms",
     "error_code",
     "error_type",
+    "failure_count",
     "generation_tokens",
     "http_status",
     "ingestion_enabled",
     "judge_cost_usd",
+    "judge_count",
+    "judge_reuse_count",
     "judge_tokens",
     "mode_count",
+    "not_run_count",
     "ordinal",
     "origin",
     "question_count",
     "reason",
     "removed_count",
     "retrieval_mode",
+    "retrieval_reuse_count",
     "reuse_count",
     "skipped_count",
     "source_count",
@@ -98,6 +104,7 @@ _ATTRIBUTE_STRINGS: dict[str, set[str]] = {
     "error_type": _ERROR_TYPES | {"unexpected_error"},
     "origin": {"saved_progress", "earlier_mode"},
     "reason": {
+        "abstained",
         "access_denied",
         "budget_reached",
         "cache_hit",
@@ -143,6 +150,8 @@ _ATTRIBUTE_STRINGS: dict[str, set[str]] = {
         "discovery.persist",
         "evaluation.answer",
         "evaluation.judge",
+        "evaluation.pacing_wait",
+        "evaluation.progress_persist",
         "evaluation.results_persist",
         "evaluation.retrieval",
         "ingestion.cache_read",
@@ -251,10 +260,10 @@ class Span:
 
     def set_error(self, error: BaseException) -> None:
         seen = _recorded_exceptions.get()
-        if id(error) in seen:
+        if error in seen:
             return
         self._attributes.update(_safe_attributes(_error_attributes(error)))
-        _recorded_exceptions.set(seen | {id(error)})
+        _recorded_exceptions.set(seen | {error})
 
 
 _initialized = False
@@ -264,7 +273,7 @@ _handler: _JsonlHandler | None = None
 _status = "uninitialized"
 _warning_emitted = False
 _context: ContextVar[Span | None] = ContextVar("incident_rag_trace", default=None)
-_recorded_exceptions: ContextVar[frozenset[int]] = ContextVar(
+_recorded_exceptions: ContextVar[frozenset[BaseException]] = ContextVar(
     "incident_rag_recorded_exceptions", default=frozenset()
 )
 
@@ -592,9 +601,9 @@ def operation(
             span.set_outcome(_exception_outcome(error))
             if active and span._recorded_start:
                 seen = _recorded_exceptions.get()
-                error_attributes = {} if id(error) in seen else _error_attributes(error)
-                if id(error) not in seen:
-                    _recorded_exceptions.set(seen | {id(error)})
+                error_attributes = {} if error in seen else _error_attributes(error)
+                if error not in seen:
+                    _recorded_exceptions.set(seen | {error})
                 _emit(
                     _record_payload(
                         "operation.finished",

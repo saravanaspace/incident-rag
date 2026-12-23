@@ -202,6 +202,7 @@ def run_retrieval_eval(
     mode: str = pipeline.DEFAULT_RETRIEVAL_MODE,
     user: str | None = None,
     retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] | None = None,
+    within_answer_run: bool = False,
 ) -> dict[str, Any]:
     """Score the Retrieval step only, as `user`; generation is never invoked."""
     telemetry.set_current_attributes(
@@ -220,16 +221,17 @@ def run_retrieval_eval(
         "evaluation.mode",
         {"retrieval_mode": mode, "question_count": len(questions)},
     ):
-        telemetry.event(
-            "operation.skipped",
-            operation_name="evaluation.answer",
-            attributes={"reason": "not_applicable"},
-        )
-        telemetry.event(
-            "operation.skipped",
-            operation_name="evaluation.judge",
-            attributes={"reason": "not_applicable"},
-        )
+        if not within_answer_run:
+            telemetry.event(
+                "operation.skipped",
+                operation_name="evaluation.answer",
+                attributes={"reason": "not_applicable"},
+            )
+            telemetry.event(
+                "operation.skipped",
+                operation_name="evaluation.judge",
+                attributes={"reason": "not_applicable"},
+            )
         for ordinal, question in enumerate(questions, start=1):
             with telemetry.operation(
                 "evaluation.question",
@@ -291,7 +293,8 @@ def run_retrieval_eval(
         "questions": rows,
         "unanswerable": unanswerable,
     }
-    _persist_retrieval_results(results, results_path)
+    if not within_answer_run:
+        _persist_results(results, results_path)
     return results
 
 
@@ -332,7 +335,7 @@ def run_retrieval_comparison(
             for m in modes
         ]
     )
-    _persist_retrieval_results(results, results_path)
+    _persist_results(results, results_path)
     return results
 
 
@@ -499,6 +502,35 @@ def _plan_load(
     return lines
 
 
+@dataclass
+class _Usage:
+    """Provider usage newly incurred by executed calls; unknown values keep the total null."""
+
+    calls: int = 0
+    tokens: int = 0
+    cost: float = 0.0
+    tokens_known: bool = True
+    cost_known: bool = True
+
+    def add(self, tokens: int | None, cost: float | None) -> None:
+        self.calls += 1
+        if tokens is None:
+            self.tokens_known = False
+        else:
+            self.tokens += tokens
+        if cost is None:
+            self.cost_known = False
+        else:
+            self.cost += cost
+
+    def attributes(self, prefix: str) -> dict[str, object]:
+        return {
+            f"{prefix}_tokens": self.tokens if self.tokens_known else None,
+            f"{prefix}_cost_usd": self.cost if self.cost_known else None,
+        }
+
+
+@telemetry.traced("evaluation.run")
 def run_answer_eval(
     questions: Sequence[EvalQuestion],
     *,
@@ -522,14 +554,23 @@ def run_answer_eval(
     chunks in the same order as an earlier one, that answer and judgement are reused.
     """
     user = _require_scoring_user(user)
+    telemetry.set_current_attributes(
+        {"question_count": len(questions), "mode_count": len(modes), "user_present": True}
+    )
     retrieve = retrieve or partial(pipeline.retrieve, user=user)
     answer = answer or (lambda text, mode: pipeline.answer_question(text, mode=mode, user=user))
     judge = judge or judge_mod.judge_answer
     configuration = _run_configuration(eval_path, modes, user)
     models = configuration["models"]
-    store = eval_progress.ProgressStore(
-        progress_path, eval_progress.fingerprint(configuration), fresh=fresh
-    )
+    if progress_path is None:
+        store = eval_progress.ProgressStore(
+            progress_path, eval_progress.fingerprint(configuration), fresh=fresh
+        )
+    else:
+        with telemetry.operation("evaluation.progress_persist"):
+            store = eval_progress.ProgressStore(
+                progress_path, eval_progress.fingerprint(configuration), fresh=fresh
+            )
     pacer = pacer or pacing.Pacer.from_env()
     pacer.add_used(store.tokens_used_today(models["generation"]))
     if models["judge"] == models["generation"]:
@@ -539,14 +580,33 @@ def run_answer_eval(
         judge_pacer.add_used(store.tokens_used_today(models["judge"]))
 
     retrieved: Retrieved = {}
+    answer_usage, judge_usage = _Usage(), _Usage()
+    retrieval_reused = 0
+    executed_retrievals: set[tuple[str, str]] = set()
+
+    def save(mode: str, stage: str, question_id: str, payload: dict[str, Any]) -> None:
+        if not store.persistent:
+            store.put(mode, stage, question_id, payload)
+            return
+        with telemetry.operation("evaluation.progress_persist"):
+            store.put(mode, stage, question_id, payload)
 
     def recording_retrieve(text: str, retrieval_mode: str) -> Sequence[pipeline.RetrievedChunk]:
+        nonlocal retrieval_reused
         saved = store.get(retrieval_mode, "retrieval", text)
         if saved is not None:
             chunks = [eval_progress.chunk_from_dict(c) for c in saved["chunks"]]
+            if (retrieval_mode, text) not in executed_retrievals:
+                retrieval_reused += 1
+                telemetry.event(
+                    "operation.reused",
+                    operation_name="evaluation.retrieval",
+                    attributes={"origin": "saved_progress"},
+                )
         else:
             chunks = _retrieve_for_eval(retrieve, text, retrieval_mode)
-            store.put(
+            executed_retrievals.add((retrieval_mode, text))
+            save(
                 retrieval_mode,
                 "retrieval",
                 text,
@@ -557,7 +617,12 @@ def run_answer_eval(
 
     retrieval_results = [
         run_retrieval_eval(
-            questions, eval_path=eval_path, mode=m, user=user, retrieve=recording_retrieve
+            questions,
+            eval_path=eval_path,
+            mode=m,
+            user=user,
+            retrieve=recording_retrieve,
+            within_answer_run=True,
         )
         for m in modes
     ]
@@ -571,6 +636,21 @@ def run_answer_eval(
 
     reused = {"answers": 0, "judgements": 0, "shared_answers": 0, "shared_judgements": 0}
 
+    def reuse_event(stage: str, ordinal: int, origin: str) -> None:
+        telemetry.event(
+            "operation.reused",
+            operation_name=stage,
+            attributes={"ordinal": ordinal, "origin": origin},
+        )
+
+    def skip_for_budget(stage: str, ordinal: int, question_span: telemetry.Span) -> None:
+        telemetry.event(
+            "operation.skipped",
+            operation_name=stage,
+            attributes={"ordinal": ordinal, "reason": "budget_reached"},
+        )
+        question_span.set_outcome("partial")
+
     def run_mode(mode: str, earlier: Sequence[str]) -> dict[str, Any]:
         rows: list[dict[str, Any]] = []
         judge_rows: list[dict[str, Any]] = []
@@ -581,7 +661,9 @@ def run_answer_eval(
         stop_reason: str | None = None
         judge_stop_reason: str | None = None
         non_abstained = 0
-        for question in questions:
+
+        def run_question(ordinal: int, question: EvalQuestion, question_span: telemetry.Span) -> None:
+            nonlocal stop_reason, judge_stop_reason, non_abstained
             base = {"id": question.id, "category": question.category.value}
             evidence = pipeline._format_evidence(list(retrieved[mode, question.question]))
             shared = _shared_with(retrieved, earlier, mode, question.question)
@@ -589,10 +671,12 @@ def run_answer_eval(
             if saved_answer is None and shared:
                 saved_answer = store.get(shared, "answers", question.id)
                 if saved_answer is not None:
-                    store.put(mode, "answers", question.id, saved_answer)
+                    save(mode, "answers", question.id, saved_answer)
                     reused["shared_answers"] += 1
+                    reuse_event("evaluation.answer", ordinal, "earlier_mode")
             elif saved_answer is not None:
                 reused["answers"] += 1
+                reuse_event("evaluation.answer", ordinal, "saved_progress")
             answer_shared = (
                 saved_answer is not None
                 and shared is not None
@@ -602,28 +686,58 @@ def run_answer_eval(
                 result = eval_progress.answer_from_dict(saved_answer)
             else:
                 if stop_reason:
+                    skip_for_budget("evaluation.answer", ordinal, question_span)
                     not_run.append(base)
-                    continue
+                    return
                 estimate = pacing.estimate_tokens(
                     pipeline.SYSTEM_PROMPT, question.question, evidence
                 )
                 if pacer.budget_reached(estimate):
                     stop_reason = "daily token budget reached"
+                    skip_for_budget("evaluation.answer", ordinal, question_span)
                     not_run.append(base)
-                    continue
-                pacer.wait_for(estimate)
+                    return
+                with telemetry.operation(
+                    "evaluation.pacing_wait", {"stage": "evaluation.answer"}
+                ):
+                    pacer.wait_for(estimate)
                 before = pacer.tokens_used
-                try:
-                    result = answer(question.question, mode)
-                except Exception as error:  # a provider failure must not abort the run
+                failure: Exception | None = None
+                with telemetry.operation(
+                    "evaluation.answer", {"ordinal": ordinal, "retrieval_mode": mode}
+                ) as answer_span:
+                    try:
+                        result = answer(question.question, mode)
+                    except Exception as error:  # a provider failure must not abort the run
+                        answer_span.set_outcome("error")
+                        answer_span.set_error(error)
+                        failure = error
+                    else:
+                        answer_span.set_attributes(
+                            {
+                                "answer_tokens": result.total_tokens,
+                                "answer_cost_usd": result.cost_usd,
+                            }
+                        )
+                        if result.abstained:
+                            answer_span.set_outcome("abstained")
+                if failure is not None:
                     spend(pacer, models["generation"], before, None)
+                    answer_usage.add(None, None)
                     failures.append(
-                        {**base, "stage": "answer", "error": f"{type(error).__name__}: {error}"}
+                        {**base, "stage": "answer", "error": f"{type(failure).__name__}: {failure}"}
                     )
                     rows.append({**base, "status": "failed"})
-                    continue
+                    question_span.set_outcome("error")
+                    telemetry.event(
+                        "operation.skipped",
+                        operation_name="evaluation.judge",
+                        attributes={"ordinal": ordinal, "reason": "upstream_failure"},
+                    )
+                    return
                 spend(pacer, models["generation"], before, result.total_tokens)
-                store.put(mode, "answers", question.id, eval_progress.answer_to_dict(result))
+                answer_usage.add(result.total_tokens, result.cost_usd)
+                save(mode, "answers", question.id, eval_progress.answer_to_dict(result))
             rows.append(
                 {
                     **base,
@@ -635,54 +749,89 @@ def run_answer_eval(
                 }
             )
             if result.abstained:
-                continue
+                telemetry.event(
+                    "operation.skipped",
+                    operation_name="evaluation.judge",
+                    attributes={"ordinal": ordinal, "reason": "abstained"},
+                )
+                return
             non_abstained += 1
 
             saved_judgement = store.get(mode, "judgements", question.id)
             if saved_judgement is None and shared and answer_shared:
                 saved_judgement = store.get(shared, "judgements", question.id)
                 if saved_judgement is not None:
-                    store.put(mode, "judgements", question.id, saved_judgement)
+                    save(mode, "judgements", question.id, saved_judgement)
                     reused["shared_judgements"] += 1
+                    reuse_event("evaluation.judge", ordinal, "earlier_mode")
             elif saved_judgement is not None:
                 reused["judgements"] += 1
+                reuse_event("evaluation.judge", ordinal, "saved_progress")
             if saved_judgement is not None:
                 scores = saved_judgement
             else:
                 if judge_stop_reason:
+                    skip_for_budget("evaluation.judge", ordinal, question_span)
                     judge_not_run.append(base)
-                    continue
+                    return
                 estimate = pacing.estimate_tokens(
                     judge_mod.JUDGE_PROMPT, question.question, result.answer, evidence
                 )
                 if judge_pacer.budget_reached(estimate):
                     judge_stop_reason = "daily token budget reached"
+                    skip_for_budget("evaluation.judge", ordinal, question_span)
                     judge_not_run.append(base)
-                    continue
-                judge_pacer.wait_for(estimate)
+                    return
+                with telemetry.operation(
+                    "evaluation.pacing_wait", {"stage": "evaluation.judge"}
+                ):
+                    judge_pacer.wait_for(estimate)
                 before = judge_pacer.tokens_used
-                try:
-                    judged = judge(
-                        question.question,
-                        result.answer,
-                        question.expected_sources,
-                        result.retrieved_chunks,
-                    )
-                except Exception as error:  # a failed judgement excludes only judge metrics
-                    spend(judge_pacer, models["judge"], before, getattr(error, "tokens", None))
+                judge_failure: Exception | None = None
+                with telemetry.operation(
+                    "evaluation.judge", {"ordinal": ordinal, "retrieval_mode": mode}
+                ) as judge_span:
+                    try:
+                        judged = judge(
+                            question.question,
+                            result.answer,
+                            question.expected_sources,
+                            result.retrieved_chunks,
+                        )
+                    except Exception as error:  # a failed judgement excludes only judge metrics
+                        judge_span.set_outcome("error")
+                        judge_span.set_error(error)
+                        judge_span.set_attributes(
+                            {"judge_tokens": getattr(error, "tokens", None), "judge_cost_usd": None}
+                        )
+                        judge_failure = error
+                    else:
+                        judge_span.set_attributes(
+                            {"judge_tokens": judged.tokens, "judge_cost_usd": judged.cost_usd}
+                        )
+                if judge_failure is not None:
+                    tokens = getattr(judge_failure, "tokens", None)
+                    spend(judge_pacer, models["judge"], before, tokens)
+                    judge_usage.add(tokens, None)
                     judge_failures.append(
-                        {**base, "stage": "judge", "error": f"{type(error).__name__}: {error}"}
+                        {
+                            **base,
+                            "stage": "judge",
+                            "error": f"{type(judge_failure).__name__}: {judge_failure}",
+                        }
                     )
                     judge_rows.append({**base, "status": "failed"})
-                    continue
+                    question_span.set_outcome("error")
+                    return
                 spend(judge_pacer, models["judge"], before, judged.tokens)
+                judge_usage.add(judged.tokens, judged.cost_usd)
                 scores = {
                     "correctness": judged.correctness,
                     "faithfulness": judged.faithfulness,
                     "cost_usd": judged.cost_usd,
                     "tokens": judged.tokens,
                 }
-                store.put(mode, "judgements", question.id, scores)
+                save(mode, "judgements", question.id, scores)
             judge_rows.append(
                 {
                     **base,
@@ -694,6 +843,17 @@ def run_answer_eval(
                     else scores["correctness"],
                 }
             )
+
+        for ordinal, question in enumerate(questions, start=1):
+            with telemetry.operation(
+                "evaluation.question",
+                {
+                    "ordinal": ordinal,
+                    "category": question.category.value,
+                    "retrieval_mode": mode,
+                },
+            ) as question_span:
+                run_question(ordinal, question, question_span)
         return {
             "answers": {
                 "metrics": _answer_metrics(rows, len(failures)),
@@ -722,7 +882,14 @@ def run_answer_eval(
 
     results = _combine(retrieval_results)
     for index, mode in enumerate(modes):
-        results["modes"][mode].update(run_mode(mode, modes[:index]))
+        with telemetry.operation(
+            "evaluation.mode",
+            {"retrieval_mode": mode, "question_count": len(questions)},
+        ) as mode_span:
+            body = run_mode(mode, modes[:index])
+            if any(body[s][k] for s in ("answers", "judge") for k in ("failures", "not_run")):
+                mode_span.set_outcome("partial")
+        results["modes"][mode].update(body)
     incomplete = any(
         body[section][key]
         for body in results["modes"].values()
@@ -741,7 +908,28 @@ def run_answer_eval(
         "answers_shared_across_modes": reused["shared_answers"],
         "judgements_shared_across_modes": reused["shared_judgements"],
     }
-    _write(results, results_path)
+    telemetry.set_current_attributes(
+        {
+            "answer_count": answer_usage.calls,
+            "judge_count": judge_usage.calls,
+            "answer_reuse_count": reused["answers"] + reused["shared_answers"],
+            "judge_reuse_count": reused["judgements"] + reused["shared_judgements"],
+            "retrieval_reuse_count": retrieval_reused,
+            "failure_count": sum(
+                len(body[s]["failures"])
+                for body in results["modes"].values()
+                for s in ("answers", "judge")
+            ),
+            "not_run_count": sum(
+                len(body[s]["not_run"])
+                for body in results["modes"].values()
+                for s in ("answers", "judge")
+            ),
+            **answer_usage.attributes("answer"),
+            **judge_usage.attributes("judge"),
+        }
+    )
+    _persist_results(results, results_path)
     return results
 
 
@@ -751,7 +939,7 @@ def _write(results: dict[str, Any], path: Path | None) -> None:
         path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
 
 
-def _persist_retrieval_results(results: dict[str, Any], path: Path | None) -> None:
+def _persist_results(results: dict[str, Any], path: Path | None) -> None:
     if path is None:
         telemetry.event(
             "operation.skipped",
@@ -850,13 +1038,14 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
     )
     args = parser.parse_args(argv)
     modes = list(dict.fromkeys(args.modes))
-    if args.retrieval_only and not args.validate_only:
+    if not args.validate_only:
         try:
             telemetry.initialize()
         except telemetry.TelemetryConfigurationError:
             print("error: Telemetry configuration is invalid.", file=sys.stderr)
             return 1
-        with telemetry.operation("cli.retrieval_evaluation", expose_id=True) as span:
+        root_name = "cli.retrieval_evaluation" if args.retrieval_only else "cli.evaluation"
+        with telemetry.operation(root_name, expose_id=True) as span:
             span.set_attributes(
                 {"mode_count": len(modes), "user_present": bool(args.user)}
             )
@@ -882,13 +1071,25 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
                         f"not retrieval quality: {', '.join(blocked)}",
                         file=sys.stderr,
                     )
-                results = run_retrieval_comparison(
-                    questions,
-                    eval_path=args.path,
-                    results_path=RESULTS_PATH,
-                    modes=modes,
-                    user=retrieval_user,
-                )
+                if args.retrieval_only:
+                    results = run_retrieval_comparison(
+                        questions,
+                        eval_path=args.path,
+                        results_path=RESULTS_PATH,
+                        modes=modes,
+                        user=retrieval_user,
+                    )
+                else:
+                    results = run_answer_eval(
+                        questions,
+                        eval_path=args.path,
+                        results_path=RESULTS_PATH,
+                        progress_path=PROGRESS_PATH,
+                        fresh=args.fresh,
+                        modes=modes,
+                        user=retrieval_user,
+                        announce=print,
+                    )
             except EvalSetError as error:
                 span.set_outcome("error")
                 span.set_error(error)
@@ -901,52 +1102,17 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
                 return 1
             print(format_comparison_report(results))
             print(f"Results written to {RESULTS_PATH}")
-            return 0
+            if results["status"] == "complete":
+                return 0
+            span.set_outcome("partial")
+            return 2
     try:
         questions = load_eval_set(args.path, known_sources)
     except EvalSetError as error:
         print(f"Invalid eval set: {error}", file=sys.stderr)
         return 1
     print(format_summary(questions))
-    if args.validate_only:
-        return 0
-    user: str | None = args.user
-    if not user:
-        print(
-            "error: a scoring run needs a user; pass --user or set INCIDENT_RAG_USER "
-            "(no user would score an empty view)",
-            file=sys.stderr,
-        )
-        return 1
-    try:
-        blocked = inaccessible_question_ids(questions, user)
-    except pipeline.AccessManifestError as error:
-        print(error, file=sys.stderr)
-        return 1
-    if blocked:
-        print(
-            f"warning: user {user!r} cannot access the expected sources of "
-            f"{len(blocked)} question(s); their scores reflect the restriction, not retrieval "
-            f"quality: {', '.join(blocked)}",
-            file=sys.stderr,
-        )
-    try:
-        results = run_answer_eval(
-            questions,
-            eval_path=args.path,
-            results_path=RESULTS_PATH,
-            progress_path=PROGRESS_PATH,
-            fresh=args.fresh,
-            modes=modes,
-            user=user,
-            announce=print,
-        )
-    except (pipeline.IndexNotReadyError, pipeline.AccessManifestError) as error:
-        print(error, file=sys.stderr)
-        return 1
-    print(format_comparison_report(results))
-    print(f"Results written to {RESULTS_PATH}")
-    return 0 if results["status"] == "complete" else 2
+    return 0
 
 
 if __name__ == "__main__":

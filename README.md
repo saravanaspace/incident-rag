@@ -264,9 +264,9 @@ Set `RETRIEVAL_MODE=vector` or pass `--retrieval-mode vector` for vector only.
 
 ## Operational logging and tracing
 
-Issues 01–06 implement the shared recorder, CLI workflow roots, question
+Issues 01–07 implement the shared recorder, CLI workflow roots, question
 pipeline stages, Corpus verification, Candidate discovery, ingestion and
-retrieval-only evaluation. A question trace covers access/manifest validation,
+retrieval-only and answer-level evaluation. A question trace covers access/manifest validation,
 Index opening, embedding, vector retrieval, distance-only denial
 classification, hybrid keyword search and fusion, generation, and response
 validation when those stages execute. Skipped work is identified by
@@ -290,8 +290,13 @@ Retrieval-only evaluation traces one run across each mode and question, using
 per-run ordinals, fixed categories and the selected mode. Scores for denied
 retrievals remain unchanged; answer and Judge work are marked not applicable,
 not executed. Results persistence is traced, while questions, question IDs,
-source metadata and User names remain excluded. The same run/mode/question
-structure is intended for answer-level evaluation.
+source metadata and User names remain excluded.
+Answer-level evaluation extends the same run/mode/question structure with
+executed answer, Judge, pacing-wait and progress/results persistence stages.
+Saved progress and earlier-mode sharing appear as `operation.reused` events
+with an `origin` of `saved_progress` or `earlier_mode`, never as provider
+spans; budget stops appear as `budget_reached` skip events and a partial
+outcome.
 See the [seven-ticket map](.scratch/incident-rag-observability/map.md) and
 [approved spec](.scratch/incident-rag-observability/spec.md).
 
@@ -335,6 +340,17 @@ modes, and category is recorded without question text or question IDs. Denials
 retain their existing zero-retrieval scoring treatment. No generation or Judge
 call is made, and results persistence appears only when it executes.
 
+Plain `make eval` also prints one trace ID. Each resumed invocation gets a
+fresh trace with no link to earlier ones. On the root `evaluation.run` span,
+`answer_count` and `judge_count` are calls newly executed, while
+`answer_reuse_count`, `judge_reuse_count` and `retrieval_reuse_count` are
+reused work; tokens and cost cover executed calls only, so saved or shared
+results are never charged twice. Unknown usage or cost is `null` and makes that
+total `null`. `failure_count` and `not_run_count` explain a partial outcome
+(budget stop or failed calls), which matches exit status 2 and the results
+file's `incomplete` status. Provider timing covers the whole application-level
+call, including SDK retries, excluding the separate `evaluation.pacing_wait`.
+
 To inspect a CLI trace, filter the JSONL stream by its stderr ID, for example:
 
 ```sh
@@ -342,8 +358,7 @@ jq -c --arg id "$TRACE_ID" 'select(.trace_id == $id)' "$LOG_FILE"
 ```
 
 The shared pipeline remains the agreed behavior seam, with offline tests using
-the existing workflow boundaries. Answer-level and Judge evaluation tracing is
-the remaining ticket. See
+the existing workflow boundaries. All seven tickets are implemented; see
 [verification and review](docs/agents/verification.md#observability-acceptance).
 
 ## Screenshots
@@ -484,8 +499,8 @@ natural next steps (see [Project status](#project-status-and-further-reading)).
 - **Access control and PII handling** (not built): every document is visible to every question and nothing is redacted.
 - **Caching and rate limits** (not built): no answer cache; only the eval is paced.
 - **Operational logging and tracing** (partially implemented): local,
-  payload-free question, corpus, discovery, ingestion and retrieval-only
-  evaluation traces. Answer-level and Judge evaluation remains pending. See the
+  payload-free question, corpus, discovery, ingestion and retrieval-only and
+  answer-level evaluation traces. See the
   [approved scope](#operational-logging-and-tracing). Metrics servers, hosted
   dashboards and audit logging remain out of scope.
 - **Eval at scale** (not built): the eval set is 35 questions run on demand, and the *Judge* is approximate.
@@ -564,10 +579,9 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
   Incremental indexing, PII handling and an audit log were not specified or built.
 - **Phase 4 (this write-up): implemented, pending review.** The README rewrite, with no change to
   application behaviour; acceptance report: [`docs/evidence/phase4-acceptance.md`](docs/evidence/phase4-acceptance.md). Spec: [`.scratch/incident-rag-phase4/spec.md`](.scratch/incident-rag-phase4/spec.md).
-- **Operational logging and tracing: in progress.** Issues 01–06 provide the
+- **Operational logging and tracing: implemented.** Issues 01–07 provide the
   payload-free recorder, question traces, UI associations, corpus/discovery/
-  ingestion and retrieval-only evaluation; answer-level evaluation remains
-  tracked by the
+  ingestion and retrieval-only and answer-level evaluation, tracked by the
   [seven implementation tickets](.scratch/incident-rag-observability/map.md).
   This does not implement the audit log deferred by Phase 3.
 

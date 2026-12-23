@@ -12,11 +12,11 @@ Source: [approved logging and tracing spec](./spec.md).
 | [04: Trace corpus verification and Candidate discovery](./issues/04-trace-corpus-verification-and-discovery.md) | 01 | [corpus.py](../../src/incident_rag/corpus.py), [discover.py](../../src/incident_rag/discover.py), [telemetry.py](../../src/incident_rag/telemetry.py), [test_corpus.py](../../tests/test_corpus.py), [test_discover.py](../../tests/test_discover.py), [README](../../README.md), [verification](../../docs/agents/verification.md) |
 | [05: Trace ingestion and demonstrate idempotency](./issues/05-trace-ingestion.md) | 01 | [ingest.py](../../src/incident_rag/ingest.py), [corpus.py](../../src/incident_rag/corpus.py), [telemetry.py](../../src/incident_rag/telemetry.py), [test_ingest.py](../../tests/test_ingest.py), [README](../../README.md), [verification](../../docs/agents/verification.md) |
 | [06: Trace retrieval-only evaluation runs](./issues/06-trace-retrieval-only-evaluation.md) | 02 | [eval.py](../../src/incident_rag/eval.py), [pipeline.py](../../src/incident_rag/pipeline.py), [telemetry.py](../../src/incident_rag/telemetry.py), [test_eval.py](../../tests/test_eval.py), [README](../../README.md), [verification](../../docs/agents/verification.md) |
-| [07: Trace answer/Judge evaluation, budgets and resume](./issues/07-trace-answer-evaluation-and-resume.md) | 06 | Answer/Judge stages, pacing, partial outcomes and reuse-aware accounting. |
+| [07: Trace answer/Judge evaluation, budgets and resume](./issues/07-trace-answer-evaluation-and-resume.md) | 06 | Answer/Judge stages, pacing, partial outcomes and reuse-aware accounting. | [eval.py](../../src/incident_rag/eval.py), [eval_progress.py](../../src/incident_rag/eval_progress.py), [telemetry.py](../../src/incident_rag/telemetry.py), [test_eval.py](../../tests/test_eval.py), [README](../../README.md), [verification](../../docs/agents/verification.md) |
 
 ## Working the frontier
 
-- Issues 01–06 are resolved; issue 07 remains as the final implementation ticket.
+- All seven issues are resolved.
 - These are prerequisite edges, not a requirement to finish unrelated workflows before evaluation.
 - Every ticket includes its own behavior tests and directly related documentation. No preliminary refactor or separate test-only ticket is required.
 - All seven tickets must be resolved to complete the feature. Ticket 07 alone is not feature-wide acceptance.

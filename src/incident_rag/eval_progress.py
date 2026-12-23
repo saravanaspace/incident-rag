@@ -81,6 +81,10 @@ class ProgressStore:
         )
         self._save()
 
+    @property
+    def persistent(self) -> bool:
+        return self._path is not None
+
     def _load(self) -> dict[str, Any]:
         empty: dict[str, Any] = {"version": PROGRESS_VERSION, "runs": {}, "usage": {}}
         if self._path is None or not self._path.exists():
