@@ -16,7 +16,6 @@ Source: [approved logging and tracing spec](./spec.md).
 
 ## Working the frontier
 
-- Issues 01–05 are resolved; 06 can now proceed.
 - Issues 01–06 are resolved; issue 07 remains as the final implementation ticket.
 - These are prerequisite edges, not a requirement to finish unrelated workflows before evaluation.
 - Every ticket includes its own behavior tests and directly related documentation. No preliminary refactor or separate test-only ticket is required.
