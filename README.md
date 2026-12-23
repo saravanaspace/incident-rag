@@ -351,11 +351,35 @@ total `null`. `failure_count` and `not_run_count` explain a partial outcome
 file's `incomplete` status. Provider timing covers the whole application-level
 call, including SDK retries, excluding the separate `evaluation.pacing_wait`.
 
-To inspect a CLI trace, filter the JSONL stream by its stderr ID, for example:
+To inspect a trace, filter the JSONL streams by its ID: the `Trace ID:` line
+that a CLI workflow prints to stderr, or the one shown under an answer in
+`make ui`. Each process writes its own file, so search the whole directory
+(`data/telemetry/` by default):
 
 ```sh
-jq -c --arg id "$TRACE_ID" 'select(.trace_id == $id)' "$LOG_FILE"
+TRACE_ID=<trace id>
+grep -h "$TRACE_ID" data/telemetry/*.jsonl                                    # raw records
+jq -c --arg id "$TRACE_ID" 'select(.trace_id == $id)' data/telemetry/*.jsonl  # if jq is installed
 ```
+
+Without `jq`, print each finished stage's outcome, duration and attributes:
+
+```sh
+uv run python - "$TRACE_ID" <<'EOF'
+import glob, json, sys
+for path in sorted(glob.glob("data/telemetry/*.jsonl")):
+    for line in open(path, encoding="utf-8"):
+        r = json.loads(line)
+        if r.get("trace_id") == sys.argv[1] and r["event"] != "operation.started":
+            print(r["event"], r["operation"], r.get("outcome", ""), r.get("duration_ms", ""), r.get("attributes", {}))
+EOF
+```
+
+To try this from the UI, run `make ui`, pick a user under "Act as user", ask a
+question and use the Trace ID shown beneath the answer. A question trace should
+show access validation, index open, embedding, retrieval, generation and
+response validation, with fixed-reason skip events for stages that did not run.
+With `INCIDENT_RAG_TELEMETRY_ENABLED=false` no ID is shown.
 
 The shared pipeline remains the agreed behavior seam, with offline tests using
 the existing workflow boundaries. All seven tickets are implemented; see
