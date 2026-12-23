@@ -18,6 +18,7 @@ from typing import Any
 
 from incident_rag.corpus import load_manifest
 from incident_rag import eval_progress, eval_results, judge as judge_mod, pacing, pipeline
+from incident_rag import telemetry
 from incident_rag.paths import DATA_DIR, PROJECT_ROOT
 
 EVAL_SET_PATH = PROJECT_ROOT / "eval" / "eval_set.json"
@@ -151,6 +152,11 @@ def _retrieve_for_eval(
     try:
         return list(retrieve(question, mode))
     except pipeline.AccessDeniedError:
+        telemetry.event(
+            "operation.diagnostic",
+            operation_name="evaluation.retrieval",
+            attributes={"reason": "access_denied"},
+        )
         return []
 
 
@@ -187,6 +193,7 @@ def _settings() -> dict[str, Any]:
     }
 
 
+@telemetry.traced("evaluation.retrieval_run")
 def run_retrieval_eval(
     questions: Sequence[EvalQuestion],
     *,
@@ -197,27 +204,62 @@ def run_retrieval_eval(
     retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] | None = None,
 ) -> dict[str, Any]:
     """Score the Retrieval step only, as `user`; generation is never invoked."""
+    telemetry.set_current_attributes(
+        {
+            "question_count": len(questions),
+            "mode_count": 1,
+            "retrieval_mode": mode,
+            "user_present": bool(user),
+        }
+    )
     user = _require_scoring_user(user)
     retrieve = retrieve or partial(pipeline.retrieve, user=user)
     rows: list[dict[str, Any]] = []
     unanswerable: list[dict[str, Any]] = []
-    for question in questions:
-        sources = _distinct_sources(_retrieve_for_eval(retrieve, question.question, mode))
-        if question.category is Category.UNANSWERABLE:
-            unanswerable.append({"id": question.id, "retrieved_sources": sources})
-            continue
-        found = [sources.index(s) + 1 for s in question.expected_sources if s in sources]
-        rows.append(
-            {
-                "id": question.id,
-                "category": question.category.value,
-                "rank": min(found) if found else None,
-                "hit": bool(found),
-                "coverage": len(found) / len(question.expected_sources),
-                "expected_sources": list(question.expected_sources),
-                "retrieved_sources": sources,
-            }
+    with telemetry.operation(
+        "evaluation.mode",
+        {"retrieval_mode": mode, "question_count": len(questions)},
+    ):
+        telemetry.event(
+            "operation.skipped",
+            operation_name="evaluation.answer",
+            attributes={"reason": "not_applicable"},
         )
+        telemetry.event(
+            "operation.skipped",
+            operation_name="evaluation.judge",
+            attributes={"reason": "not_applicable"},
+        )
+        for ordinal, question in enumerate(questions, start=1):
+            with telemetry.operation(
+                "evaluation.question",
+                {
+                    "ordinal": ordinal,
+                    "category": question.category.value,
+                    "retrieval_mode": mode,
+                },
+            ):
+                with telemetry.operation(
+                    "evaluation.retrieval", {"retrieval_mode": mode}
+                ):
+                    sources = _distinct_sources(
+                        _retrieve_for_eval(retrieve, question.question, mode)
+                    )
+                if question.category is Category.UNANSWERABLE:
+                    unanswerable.append({"id": question.id, "retrieved_sources": sources})
+                    continue
+                found = [sources.index(s) + 1 for s in question.expected_sources if s in sources]
+                rows.append(
+                    {
+                        "id": question.id,
+                        "category": question.category.value,
+                        "rank": min(found) if found else None,
+                        "hit": bool(found),
+                        "coverage": len(found) / len(question.expected_sources),
+                        "expected_sources": list(question.expected_sources),
+                        "retrieved_sources": sources,
+                    }
+                )
 
     by_category = {
         c: [r for r in rows if r["category"] == c.value]
@@ -249,9 +291,7 @@ def run_retrieval_eval(
         "questions": rows,
         "unanswerable": unanswerable,
     }
-    if results_path is not None:
-        results_path.parent.mkdir(parents=True, exist_ok=True)
-        results_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    _persist_retrieval_results(results, results_path)
     return results
 
 
@@ -267,6 +307,7 @@ def _combine(per_mode: Sequence[dict[str, Any]]) -> dict[str, Any]:
     return shared
 
 
+@telemetry.traced("evaluation.run")
 def run_retrieval_comparison(
     questions: Sequence[EvalQuestion],
     *,
@@ -277,6 +318,13 @@ def run_retrieval_comparison(
     retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] | None = None,
 ) -> dict[str, Any]:
     """Score the Retrieval step of every mode over the same questions; generation never runs."""
+    telemetry.set_current_attributes(
+        {
+            "question_count": len(questions),
+            "mode_count": len(modes),
+            "user_present": bool(user),
+        }
+    )
     user = _require_scoring_user(user)
     results = _combine(
         [
@@ -284,7 +332,7 @@ def run_retrieval_comparison(
             for m in modes
         ]
     )
-    _write(results, results_path)
+    _persist_retrieval_results(results, results_path)
     return results
 
 
@@ -703,6 +751,26 @@ def _write(results: dict[str, Any], path: Path | None) -> None:
         path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
 
 
+def _persist_retrieval_results(results: dict[str, Any], path: Path | None) -> None:
+    if path is None:
+        telemetry.event(
+            "operation.skipped",
+            operation_name="evaluation.results_persist",
+            attributes={"reason": "not_applicable"},
+        )
+        return
+    mode_results = results.get("modes")
+    mode_count = len(mode_results) if isinstance(mode_results, dict) else 1
+    with telemetry.operation(
+        "evaluation.results_persist",
+        {
+            "question_count": results["eval_set"]["size"],
+            "mode_count": mode_count,
+        },
+    ):
+        _write(results, path)
+
+
 def _table(rows: Sequence[dict[str, str]]) -> list[str]:
     if not rows:
         return []
@@ -782,6 +850,58 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
     )
     args = parser.parse_args(argv)
     modes = list(dict.fromkeys(args.modes))
+    if args.retrieval_only and not args.validate_only:
+        try:
+            telemetry.initialize()
+        except telemetry.TelemetryConfigurationError:
+            print("error: Telemetry configuration is invalid.", file=sys.stderr)
+            return 1
+        with telemetry.operation("cli.retrieval_evaluation", expose_id=True) as span:
+            span.set_attributes(
+                {"mode_count": len(modes), "user_present": bool(args.user)}
+            )
+            try:
+                questions = load_eval_set(args.path, known_sources)
+                span.set_attributes({"question_count": len(questions)})
+                print(format_summary(questions))
+                retrieval_user = args.user
+                if not retrieval_user:
+                    message = (
+                        "a scoring run needs a user; pass --user or set INCIDENT_RAG_USER "
+                        "(no user would score an empty view)"
+                    )
+                    span.set_outcome("error")
+                    span.set_error(ValueError(message))
+                    print(f"error: {message}", file=sys.stderr)
+                    return 1
+                blocked = inaccessible_question_ids(questions, retrieval_user)
+                if blocked:
+                    print(
+                        f"warning: user {retrieval_user!r} cannot access the expected sources of "
+                        f"{len(blocked)} question(s); their scores reflect the restriction, "
+                        f"not retrieval quality: {', '.join(blocked)}",
+                        file=sys.stderr,
+                    )
+                results = run_retrieval_comparison(
+                    questions,
+                    eval_path=args.path,
+                    results_path=RESULTS_PATH,
+                    modes=modes,
+                    user=retrieval_user,
+                )
+            except EvalSetError as error:
+                span.set_outcome("error")
+                span.set_error(error)
+                print(f"Invalid eval set: {error}", file=sys.stderr)
+                return 1
+            except (pipeline.IndexNotReadyError, pipeline.AccessManifestError) as error:
+                span.set_outcome("error")
+                span.set_error(error)
+                print(error, file=sys.stderr)
+                return 1
+            print(format_comparison_report(results))
+            print(f"Results written to {RESULTS_PATH}")
+            return 0
     try:
         questions = load_eval_set(args.path, known_sources)
     except EvalSetError as error:
@@ -810,17 +930,6 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
             f"quality: {', '.join(blocked)}",
             file=sys.stderr,
         )
-    if args.retrieval_only:
-        try:
-            results = run_retrieval_comparison(
-                questions, eval_path=args.path, results_path=RESULTS_PATH, modes=modes, user=user
-            )
-        except (pipeline.IndexNotReadyError, pipeline.AccessManifestError) as error:
-            print(error, file=sys.stderr)
-            return 1
-        print(format_comparison_report(results))
-        print(f"Results written to {RESULTS_PATH}")
-        return 0
     try:
         results = run_answer_eval(
             questions,

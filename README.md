@@ -264,17 +264,18 @@ Set `RETRIEVAL_MODE=vector` or pass `--retrieval-mode vector` for vector only.
 
 ## Operational logging and tracing
 
-Issues 01–05 implement the shared recorder, CLI workflow roots, question
-pipeline stages, Corpus verification, Candidate discovery and ingestion. A
-question trace covers access/manifest validation, Index opening, embedding,
-vector retrieval, distance-only denial classification, hybrid keyword search
-and fusion, generation, and response validation when those stages execute.
-Skipped work is identified by fixed-reason events; standalone retrieval gets
-its own root without printing an ID. Each submitted
-UI question retains its trace ID beside its outcome; disabled telemetry shows
-no ID, while unavailable recording remains visible and marks exposed traces
-potentially incomplete. Evaluation-results loading distinguishes a missing
-file from an unreadable one without adding payloads to telemetry. Corpus
+Issues 01–06 implement the shared recorder, CLI workflow roots, question
+pipeline stages, Corpus verification, Candidate discovery, ingestion and
+retrieval-only evaluation. A question trace covers access/manifest validation,
+Index opening, embedding, vector retrieval, distance-only denial
+classification, hybrid keyword search and fusion, generation, and response
+validation when those stages execute. Skipped work is identified by
+fixed-reason events; standalone retrieval gets its own root without printing an
+ID. Each submitted UI question retains its trace ID beside its outcome;
+disabled telemetry shows no ID, while unavailable recording remains visible
+and marks exposed traces potentially incomplete. Evaluation-results loading
+distinguishes a missing file from an unreadable one without adding payloads to
+telemetry. Corpus
 verification records gate counts and fixed reason codes; discovery records
 accepted/skipped counts and executed fetch, conversion and persistence stages.
 Per-Candidate events use ephemeral ordinals and fixed skip reasons, never
@@ -283,9 +284,15 @@ Candidates and does not change the reviewed Manifest. Ingestion traces Corpus
 validation, Index opening, per-document cache/fetch/conversion/chunking,
 embedding batches and Index mutations. Its counts make unchanged reruns
 visible: skipped embedding and write events appear without fabricated stages.
-Ingestion events use ephemeral ordinals and exclude source metadata and content.
-See the
-[seven-ticket map](.scratch/incident-rag-observability/map.md) and
+Ingestion events use ephemeral ordinals and exclude source metadata and
+content.
+Retrieval-only evaluation traces one run across each mode and question, using
+per-run ordinals, fixed categories and the selected mode. Scores for denied
+retrievals remain unchanged; answer and Judge work are marked not applicable,
+not executed. Results persistence is traced, while questions, question IDs,
+source metadata and User names remain excluded. The same run/mode/question
+structure is intended for answer-level evaluation.
+See the [seven-ticket map](.scratch/incident-rag-observability/map.md) and
 [approved spec](.scratch/incident-rag-observability/spec.md).
 
 Telemetry is enabled by default and stays on the local machine. Each top-level
@@ -293,9 +300,9 @@ CLI workflow, including `make verify-corpus` and `make discover-corpus`, prints
 one `Trace ID: ...` line to stderr after its root start record is written;
 existing stdout and exit behavior are unchanged. Set
 `INCIDENT_RAG_TELEMETRY_ENABLED=false` to turn recording off. Active settings
-are read once per process; malformed values fail before the question starts.
+are read once per process; malformed values fail before the workflow starts.
 If the validly configured sink cannot be opened or written, the app warns once,
-continues the question, and stops attempting telemetry until restart. A trace ID
+continues the workflow, and stops attempting telemetry until restart. A trace ID
 printed before a later sink failure may refer to an incomplete trace.
 
 Each process writes UTF-8 JSON Lines to a uniquely named file under
@@ -322,6 +329,12 @@ skipped work have fixed-reason events; telemetry never records per-document
 identifiers, source text or embeddings. A second unchanged ingestion should
 not contain embedding or Index-add spans for those documents.
 
+`make eval ARGS=--retrieval-only` prints a run trace ID to stderr. Follow its
+mode and question spans by ordinal and retrieval mode; ordinals align across
+modes, and category is recorded without question text or question IDs. Denials
+retain their existing zero-retrieval scoring treatment. No generation or Judge
+call is made, and results persistence appears only when it executes.
+
 To inspect a CLI trace, filter the JSONL stream by its stderr ID, for example:
 
 ```sh
@@ -329,9 +342,9 @@ jq -c --arg id "$TRACE_ID" 'select(.trace_id == $id)' "$LOG_FILE"
 ```
 
 The shared pipeline remains the agreed behavior seam, with offline tests using
-the existing workflow boundaries. See
-[verification and review](docs/agents/verification.md#observability-acceptance)
-for the acceptance criteria for the remaining tickets.
+the existing workflow boundaries. Answer-level and Judge evaluation tracing is
+the remaining ticket. See
+[verification and review](docs/agents/verification.md#observability-acceptance).
 
 ## Screenshots
 
@@ -471,8 +484,8 @@ natural next steps (see [Project status](#project-status-and-further-reading)).
 - **Access control and PII handling** (not built): every document is visible to every question and nothing is redacted.
 - **Caching and rate limits** (not built): no answer cache; only the eval is paced.
 - **Operational logging and tracing** (partially implemented): local,
-  payload-free CLI, shared-pipeline and Streamlit question traces; corpus,
-  discovery, ingestion and evaluation coverage remain pending. See the
+  payload-free question, corpus, discovery, ingestion and retrieval-only
+  evaluation traces. Answer-level and Judge evaluation remains pending. See the
   [approved scope](#operational-logging-and-tracing). Metrics servers, hosted
   dashboards and audit logging remain out of scope.
 - **Eval at scale** (not built): the eval set is 35 questions run on demand, and the *Judge* is approximate.
@@ -551,9 +564,10 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
   Incremental indexing, PII handling and an audit log were not specified or built.
 - **Phase 4 (this write-up): implemented, pending review.** The README rewrite, with no change to
   application behaviour; acceptance report: [`docs/evidence/phase4-acceptance.md`](docs/evidence/phase4-acceptance.md). Spec: [`.scratch/incident-rag-phase4/spec.md`](.scratch/incident-rag-phase4/spec.md).
-- **Operational logging and tracing: in progress.** Issues 01–03 provide the
-  payload-free recorder, CLI question roots, shared-pipeline stages and UI
-  question associations; other workflows remain tracked by the
+- **Operational logging and tracing: in progress.** Issues 01–06 provide the
+  payload-free recorder, question traces, UI associations, corpus/discovery/
+  ingestion and retrieval-only evaluation; answer-level evaluation remains
+  tracked by the
   [seven implementation tickets](.scratch/incident-rag-observability/map.md).
   This does not implement the audit log deferred by Phase 3.
 

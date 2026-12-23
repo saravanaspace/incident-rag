@@ -40,9 +40,9 @@ LLM answers vary between runs. Before calling a changed answer a regression, rer
 
 ## Observability acceptance
 
-Issues 01–05 implement the shared recorder, CLI workflow roots, shared
+Issues 01–06 implement the shared recorder, CLI workflow roots, shared
 pipeline stages, Streamlit question associations, corpus verification,
-Candidate discovery and ingestion. Issues 06–07 remain
+Candidate discovery, ingestion and retrieval-only evaluation. Issue 07 remains
 pending. Apply the remaining checks as
 the corresponding
 [implementation tickets](../../.scratch/incident-rag-observability/map.md) land;
