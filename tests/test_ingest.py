@@ -459,6 +459,47 @@ def test_cache_write_failure_is_attached_to_cache_stage(
     assert document.source_url not in json.dumps(records)
 
 
+def test_cache_lookup_failure_is_attached_to_cache_stage(
+    collection: Collection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = _document("cache-lookup-failure-sentinel")
+    cache_file = ingest.cache_path(document)
+    original_exists = Path.exists
+
+    def fail_cache_lookup(path: Path) -> bool:
+        if path == cache_file:
+            raise OSError("cache-lookup-exception-sentinel")
+        return original_exists(path)
+
+    monkeypatch.setattr(Path, "exists", fail_cache_lookup)
+
+    with pytest.raises(OSError, match="cache-lookup-exception-sentinel"):
+        ingest.ingest(
+            [document],
+            collection=collection,
+            load=lambda candidate: ingest.load_text(candidate, Mock()),
+        )
+
+    records = [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    cache_error = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "ingestion.cache_lookup"
+    )
+    assert cache_error["outcome"] == "error"
+    rendered = json.dumps(records)
+    assert "cache-lookup-failure-sentinel" not in rendered
+    assert "cache-lookup-exception-sentinel" not in rendered
+    assert document.source_url not in rendered
+
+
 def test_main_refuses_to_ingest_when_gate_is_closed(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

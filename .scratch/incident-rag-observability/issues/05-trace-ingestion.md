@@ -25,8 +25,8 @@
 - Tests verify first and unchanged runs against actual embedding/Index work,
   changed and stale document replacement, cache hit/miss, CLI trace IDs,
   telemetry disabled and unavailable behavior, and safely classified fetch,
-  cache-write, embedding and Index-add failures. The embedding failure test
-  proves old chunks remain because embedding still precedes deletion.
+  cache-lookup, cache-write, embedding and Index-add failures. The embedding
+  failure test proves old chunks remain because embedding still precedes deletion.
 - Verification run: `uv run pytest -q tests/test_ingest.py tests/test_corpus.py`
   (57 passed), `uv run mypy src tests` (27 source files), and `make test`
   (329 passed and strict mypy).

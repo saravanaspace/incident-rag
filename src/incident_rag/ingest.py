@@ -51,7 +51,9 @@ def load_text(
 ) -> str:
     """Return the document's Markdown, fetching and caching it on first use."""
     path = cache_path(document)
-    if path.exists():
+    with telemetry.operation("ingestion.cache_lookup"):
+        cached = path.exists()
+    if cached:
         with telemetry.operation("ingestion.cache_read"):
             text = path.read_bytes().decode("utf-8")  # read_text would normalize CRLF
         telemetry.event(
