@@ -27,10 +27,16 @@ def default_log_dir() -> Path:
     return Path(directory) if directory else DATA_DIR / "telemetry"
 
 
+def _chronological(path: Path) -> tuple[str, int]:
+    """Order a stream's rotated backups (highest number is oldest) before its live file."""
+    stream, _, backup = path.name.partition(".jsonl")
+    return stream, -int(backup[1:]) if backup[1:].isdigit() else 0
+
+
 def load_records(log_dir: Path) -> list[dict[str, object]]:
     """Read every record, including rotated backups; malformed lines are skipped."""
     records: list[dict[str, object]] = []
-    for path in sorted(log_dir.glob("incident-rag-*.jsonl*")):
+    for path in sorted(log_dir.glob("incident-rag-*.jsonl*"), key=_chronological):
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
         except OSError:
@@ -88,10 +94,16 @@ def _build(records: Iterable[dict[str, object]]) -> tuple[list[_Node], int]:
         elif kind in _EVENT_LABELS and span_id in nodes:
             nodes[span_id].events.append(record)
     roots: list[_Node] = []
+    orphans: list[_Node] = []
     for span_id, node in nodes.items():
         parent = nodes.get(str(parents[span_id])) if parents[span_id] else None
-        (parent.children if parent else roots).append(node)
-    return roots, len(nodes)
+        if parent:
+            parent.children.append(node)
+        elif parents[span_id]:
+            orphans.append(node)  # its parent was rotated away
+        else:
+            roots.append(node)
+    return roots + orphans, len(nodes)
 
 
 def summarize(records: Sequence[dict[str, object]]) -> list[TraceSummary]:
@@ -123,7 +135,8 @@ def _pairs(attributes: dict[str, object]) -> str:
 
 
 def _event_line(record: dict[str, object]) -> str:
-    attributes = dict(record.get("attributes") or {})  # type: ignore[call-overload]
+    raw = record.get("attributes")
+    attributes = dict(raw) if isinstance(raw, dict) else {}
     stage = attributes.pop("stage", None)
     reason = attributes.pop("reason", None) or attributes.pop("origin", None)
     label = _EVENT_LABELS[str(record["event"])]

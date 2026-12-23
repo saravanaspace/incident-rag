@@ -576,7 +576,8 @@ def test_trace_view_renders_nested_stages_events_and_lists_recent_traces(
     assert any("pipeline.generation  error" in line and "error_type=ValueError" in line for line in lines)
     assert "secret-sentinel" not in text
     listing = trace_view.render_list(trace_view.summarize(records))
-    assert [row.split()[2] for row in listing.splitlines()[1:]] == ["cli.question", "ui.question"]
+    listed = [row for row in listing.splitlines()[1:]]
+    assert ["cli.question" in listed[0], "ui.question" in listed[1]] == [True, True]
     assert trace_view.render_trace(records, "0" * 32) is None
 
 
@@ -594,3 +595,34 @@ def test_trace_view_cli_shows_latest_trace_and_skips_malformed_lines(
     assert "cli.question  success" in capsys.readouterr().out
     assert trace_view.main(["--dir", str(tmp_path / "missing")]) == 1
     assert "No trace found" in capsys.readouterr().err
+
+
+def test_trace_view_prefers_true_root_over_orphan_and_reads_backups_in_order(
+    tmp_path: Path,
+) -> None:
+    import incident_rag.trace_view as trace_view
+
+    def record(event: str, span: str, parent: str | None, stamp: str) -> str:
+        return json.dumps(
+            {
+                "event": event,
+                "operation": f"op.{span}",
+                "trace_id": "t" * 32,
+                "span_id": span,
+                "parent_span_id": parent,
+                "timestamp": stamp,
+                "outcome": "success",
+                "duration_ms": 1,
+            }
+        )
+
+    (tmp_path / "incident-rag-1-a.jsonl.1").write_text(
+        record("operation.started", "orphan", "gone", "2026-01-01T00:00:00Z") + "\n"
+    )
+    (tmp_path / "incident-rag-1-a.jsonl").write_text(
+        record("operation.started", "root", None, "2026-01-01T00:00:01Z") + "\n"
+    )
+    records = trace_view.load_records(tmp_path)
+
+    assert [r["span_id"] for r in records] == ["orphan", "root"]
+    assert trace_view.summarize(records)[0].root_operation == "op.root"

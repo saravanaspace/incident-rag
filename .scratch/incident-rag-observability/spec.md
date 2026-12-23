@@ -128,7 +128,7 @@ Logging is enabled by default, stays on the machine, and excludes secrets and co
 - Durable, tamper-evident audit logging, compliance guarantees, authenticated identities or authorization for viewing logs.
 - Authentication, changes to Access control, PII handling of the source corpus, corpus eligibility changes or new retrieval strategies.
 - Changing generation/Judge providers, retry policy, pacing policy, evaluation scoring or existing result/progress schemas.
-- Adding trace IDs to answer stdout or persisted answer/evaluation schemas, a full UI diagnostics panel or a separate trace-query command. The agreed CLI stderr/UI trace-ID indicators and recording-unavailable status are in scope.
+- Adding trace IDs to answer stdout or persisted answer/evaluation schemas, a full UI diagnostics panel or a trace-query service or UI. The read-only terminal reader (`make trace`, `make traces`; issue 08, [ADR 0005](../../docs/adr/0005-terminal-trace-reader.md)) is the only query surface. The agreed CLI stderr/UI trace-ID indicators and recording-unavailable status are in scope.
 - A global cross-process storage quota, automatic age-based cleanup, persisted cross-run trace links, crash-proof delivery or a new background service.
 - Live telemetry reconfiguration, a background write queue, a nonblocking-I/O guarantee or a new performance benchmark/latency-overhead target.
 - Fixing unrelated existing error handling, historical documentation drift or independently emitted third-party diagnostics.
