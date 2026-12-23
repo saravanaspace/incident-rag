@@ -29,6 +29,7 @@ from incident_rag.corpus import (
     content_hash,
     save_manifest,
 )
+from incident_rag import telemetry
 from incident_rag.paths import DATA_DIR
 
 LIST_URL = "https://raw.githubusercontent.com/danluu/post-mortems/master/README.md"
@@ -145,33 +146,79 @@ def build_candidate(
     )
 
 
+@telemetry.traced("discovery.run")
 def discover(limit: int) -> list[CandidateDocument]:
     if limit <= 0:
         raise ValueError("discovery limit must be positive")
     candidates: list[CandidateDocument] = []
-    for entry in select_diverse(parse_list(fetch(LIST_URL).text)):
-        if entry.url in EXCLUDED_URLS:
-            continue
+    skipped = fetched = 0
+    with telemetry.operation("discovery.list_fetch"):
+        listing = fetch(LIST_URL)
+    with telemetry.operation("discovery.list_parse"):
+        entries = select_diverse(parse_list(listing.text))
+    for ordinal, entry in enumerate(entries, start=1):
         if len(candidates) >= limit:
             break
-        try:
-            source = fetch(entry.url)
-        except (OSError, ValueError) as error:
-            print(f"skip {entry.url}: {error}", file=sys.stderr)
-            continue
-        if source.format == SourceFormat.HTML:
-            title, text = html_to_markdown(source.text)
-        else:
-            text = source.text
-            title = next(
-                (line[2:].strip() for line in text.splitlines() if line.startswith("# ")),
-                "",
+        if entry.url in EXCLUDED_URLS:
+            telemetry.event(
+                "operation.skipped",
+                operation_name="discovery.candidate",
+                attributes={"ordinal": ordinal, "reason": "excluded_candidate"},
             )
-        title = TITLE_OVERRIDES.get(entry.url, title)
-        if not title or len(text) < MIN_TEXT_CHARS:
-            print(f"skip {entry.url}: missing title or too little text", file=sys.stderr)
+            skipped += 1
             continue
-        candidates.append(build_candidate(entry, title, text, source.format))
+        with telemetry.operation("discovery.candidate", {"ordinal": ordinal}) as candidate_span:
+            try:
+                with telemetry.operation("discovery.fetch") as fetch_span:
+                    try:
+                        source = fetch(entry.url)
+                    except (OSError, ValueError):
+                        fetch_span.set_attributes({"reason": "fetch_failed"})
+                        raise
+            except (OSError, ValueError) as error:
+                telemetry.event(
+                    "operation.skipped",
+                    operation_name="discovery.candidate",
+                    attributes={"ordinal": ordinal, "reason": "fetch_failed"},
+                )
+                candidate_span.set_outcome("partial")
+                skipped += 1
+                print(f"skip {entry.url}: {error}", file=sys.stderr)
+                continue
+            fetched += 1
+            if source.format == SourceFormat.HTML:
+                with telemetry.operation("discovery.conversion"):
+                    title, text = html_to_markdown(source.text)
+            else:
+                telemetry.event(
+                    "operation.skipped",
+                    operation_name="discovery.conversion",
+                    attributes={"ordinal": ordinal, "reason": "not_applicable"},
+                )
+                text = source.text
+                title = next(
+                    (line[2:].strip() for line in text.splitlines() if line.startswith("# ")),
+                    "",
+                )
+            title = TITLE_OVERRIDES.get(entry.url, title)
+            if not title or len(text) < MIN_TEXT_CHARS:
+                telemetry.event(
+                    "operation.skipped",
+                    operation_name="discovery.candidate",
+                    attributes={"ordinal": ordinal, "reason": "source_unusable"},
+                )
+                candidate_span.set_outcome("partial")
+                skipped += 1
+                print(f"skip {entry.url}: missing title or too little text", file=sys.stderr)
+                continue
+            candidates.append(build_candidate(entry, title, text, source.format))
+    telemetry.set_current_attributes(
+        {
+            "candidate_count": len(candidates),
+            "skipped_count": skipped,
+            "source_count": fetched,
+        }
+    )
     return candidates
 
 
@@ -187,12 +234,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.output.exists():
         parser.error(f"output already exists; choose a new --output path: {args.output}")
     try:
-        found = discover(args.limit)
-        if not found:
-            parser.error("no usable candidates found; reviewed manifest is unchanged")
-        save_manifest(found, args.output)
-    except (OSError, ValueError) as error:
-        parser.error(str(error))
+        telemetry.initialize()
+    except telemetry.TelemetryConfigurationError:
+        print("error: Telemetry configuration is invalid.", file=sys.stderr)
+        return 1
+    found: list[CandidateDocument] = []
+    error_message: str | None = None
+    with telemetry.operation("cli.candidate_discovery", expose_id=True) as span:
+        try:
+            found = discover(args.limit)
+            if not found:
+                raise ValueError("no usable candidates found; reviewed manifest is unchanged")
+            with telemetry.operation(
+                "discovery.persist", {"written_count": len(found)}
+            ):
+                save_manifest(found, args.output)
+        except (OSError, ValueError) as error:
+            span.set_outcome("error")
+            span.set_error(error)
+            error_message = str(error)
+    if error_message is not None:
+        parser.error(error_message)
     print(
         f"Wrote {len(found)} unreviewed candidates to {args.output}. "
         "Review sources and metadata before copying entries into the reviewed "

@@ -66,6 +66,7 @@ _ATTRIBUTE_KEYS = {
     "error_type",
     "generation_tokens",
     "http_status",
+    "ingestion_enabled",
     "judge_cost_usd",
     "judge_tokens",
     "mode_count",
@@ -103,10 +104,21 @@ _ATTRIBUTE_STRINGS: dict[str, set[str]] = {
         "empty_results",
         "fetch_failed",
         "invalid_manifest",
+        "invalid_access_list",
+        "invalid_content_hash",
+        "invalid_license",
+        "invalid_license_provenance",
+        "invalid_metadata",
+        "invalid_timestamp",
+        "invalid_url",
         "no_permitted_sources",
         "no_retrieved_chunks",
         "not_applicable",
+        "noncanonical_source",
         "upstream_failure",
+        "duplicate_source",
+        "excluded_candidate",
+        "unsupported_language",
         "results_missing",
         "results_unreadable",
         "saved_progress",
@@ -125,6 +137,9 @@ _ATTRIBUTE_STRINGS: dict[str, set[str]] = {
         "pipeline.keyword_search",
         "pipeline.response_validation",
         "pipeline.vector_retrieval",
+        "discovery.candidate",
+        "discovery.conversion",
+        "discovery.persist",
     },
 }
 _logger = logging.getLogger("incident_rag.local_telemetry")
@@ -253,6 +268,8 @@ def _safe_attributes(attributes: dict[str, object] | None) -> dict[str, object]:
             if key == "user_present":
                 safe[key] = value
             elif key == "diagnostic_frames_truncated":
+                safe[key] = value
+            elif key == "ingestion_enabled":
                 safe[key] = value
             continue
         if isinstance(value, int):

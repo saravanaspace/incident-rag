@@ -264,23 +264,29 @@ Set `RETRIEVAL_MODE=vector` or pass `--retrieval-mode vector` for vector only.
 
 ## Operational logging and tracing
 
-Issues 01–03 implement the shared recorder, CLI question roots, shared
-pipeline stages. A question trace covers access/manifest validation, Index
-opening, embedding, vector retrieval, distance-only denial classification,
-hybrid keyword search and fusion, generation, and response validation when
-those stages execute. Skipped work is identified by fixed-reason events;
+Issues 01–04 implement the shared recorder, CLI workflow roots, question
+pipeline stages, Corpus verification and Candidate discovery. A question trace
+covers access/manifest validation, Index opening, embedding, vector retrieval,
+distance-only denial classification, hybrid keyword search and fusion,
+generation, and response validation when those stages execute. Skipped work is
+identified by fixed-reason events;
 standalone retrieval gets its own root without printing an ID. Each submitted
 UI question retains its trace ID beside its outcome; disabled telemetry shows
 no ID, while unavailable recording remains visible and marks exposed traces
 potentially incomplete. Evaluation-results loading distinguishes a missing
-file from an unreadable one without adding payloads to telemetry. Corpus,
-discovery, ingestion and evaluation workflows remain pending. See the
+file from an unreadable one without adding payloads to telemetry. Corpus
+verification records gate counts and fixed reason codes; discovery records
+accepted/skipped counts and executed fetch, conversion and persistence stages.
+Per-Candidate events use ephemeral ordinals and fixed skip reasons, never
+document identifiers or source text; discovery still writes only unreviewed
+Candidates and does not change the reviewed Manifest. See the
 [seven-ticket map](.scratch/incident-rag-observability/map.md) and
 [approved spec](.scratch/incident-rag-observability/spec.md).
 
-Telemetry is enabled by default and stays on the local machine. A CLI question
-prints one `Trace ID: ...` line to stderr after its root start record is written;
-answer stdout and existing exit behavior are unchanged. Set
+Telemetry is enabled by default and stays on the local machine. Each top-level
+CLI workflow, including `make verify-corpus` and `make discover-corpus`, prints
+one `Trace ID: ...` line to stderr after its root start record is written;
+existing stdout and exit behavior are unchanged. Set
 `INCIDENT_RAG_TELEMETRY_ENABLED=false` to turn recording off. Active settings
 are read once per process; malformed values fail before the question starts.
 If the validly configured sink cannot be opened or written, the app warns once,
