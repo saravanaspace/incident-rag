@@ -1,6 +1,6 @@
 # Incident RAG: Local operational logging and tracing
 
-**Status:** Approved by the user (2026-12-22) after design clarification; test seams confirmed. Issues 01–07 are implemented.
+**Status:** Approved by the user (2026-12-22) after design clarification; test seams confirmed. Issues 01–07 are implemented; follow-up issue 08 adds a terminal trace reader.
 **Triage:** ready-for-agent
 **Scope:** Application-owned operational logging and tracing across existing workflows. This is a new feature, not a change to corpus eligibility, retrieval, generation, evaluation scoring or Access control.
 
@@ -122,7 +122,7 @@ Logging is enabled by default, stays on the machine, and excludes secrets and co
 ## Out of Scope
 
 - Implementation in this specification-writing task; this document defines later implementation.
-- Hosted telemetry, OpenTelemetry/OTLP export, collectors, dashboards, alerting, metrics servers or a trace-viewer UI.
+- Hosted telemetry, OpenTelemetry/OTLP export, collectors, dashboards, alerting, metrics servers or a trace-viewer UI. A read-only terminal reader over the local JSONL (`make trace`, `make traces`; issue 08) is in scope: it adds no record fields or dependencies.
 - Capturing payloads, optional "log everything" content switches or raw dependency/HTTP debug logging.
 - Tracing every helper, Chunk, SDK retry attempt, dependency internals or remote provider internals.
 - Durable, tamper-evident audit logging, compliance guarantees, authenticated identities or authorization for viewing logs.

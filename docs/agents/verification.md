@@ -48,6 +48,8 @@ this checklist is not itself evidence that a workflow works. Use the
 configuration, schema and storage contracts. Historical acceptance reports stay
 historical; report new evidence against the implemented slices.
 
+- **Trace reader:** after `make ask` or a `make ui` question, `make traces` lists the new trace and `make trace ID=<id>` shows its stage tree with outcomes and durations; no question, answer or User text appears.
+
 ### Automated behavior checks
 
 - **Public seams:** exercise the shared pipeline and existing corpus, discovery,

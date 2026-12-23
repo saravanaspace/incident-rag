@@ -533,3 +533,64 @@ def test_error_level_drops_diagnostics_but_keeps_lifecycle_and_skips(
     ]
     assert "operation.diagnostic" not in events
     assert {"operation.started", "operation.skipped", "operation.finished"} <= set(events)
+
+
+def test_trace_view_renders_nested_stages_events_and_lists_recent_traces(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    import incident_rag.trace_view as trace_view
+
+    _configure(monkeypatch, tmp_path)
+    with telemetry.operation("ui.question", {"user_present": True}, expose_id=True) as root:
+        with telemetry.operation("pipeline.retrieval"):
+            with telemetry.operation("pipeline.embedding", {"batch_size": 1}):
+                pass
+            telemetry.event(
+                "operation.skipped",
+                operation_name="pipeline.denial_classification",
+                attributes={"reason": "not_applicable"},
+            )
+        try:
+            with telemetry.operation("pipeline.generation"):
+                raise ValueError("secret-sentinel")
+        except ValueError:
+            pass
+    trace_id = root.visible_trace_id
+    assert trace_id is not None
+    with telemetry.operation("cli.question"):
+        pass
+    records = trace_view.load_records(tmp_path)
+
+    text = trace_view.render_trace(records, trace_id)
+
+    assert text is not None
+    lines = text.splitlines()
+    assert lines[0] == f"Trace {trace_id}"
+    assert lines[1].startswith("ui.question  success")
+    assert any(
+        line.startswith("├ pipeline.retrieval") or line.startswith("  ├ pipeline.retrieval")
+        for line in lines
+    )
+    assert any("pipeline.embedding  success" in line and "batch_size=1" in line for line in lines)
+    assert any("skipped pipeline.denial_classification (not_applicable)" in line for line in lines)
+    assert any("pipeline.generation  error" in line and "error_type=ValueError" in line for line in lines)
+    assert "secret-sentinel" not in text
+    listing = trace_view.render_list(trace_view.summarize(records))
+    assert [row.split()[2] for row in listing.splitlines()[1:]] == ["cli.question", "ui.question"]
+    assert trace_view.render_trace(records, "0" * 32) is None
+
+
+def test_trace_view_cli_shows_latest_trace_and_skips_malformed_lines(
+    monkeypatch: MonkeyPatch, tmp_path: Path, capsys: CaptureFixture[str]
+) -> None:
+    import incident_rag.trace_view as trace_view
+
+    _configure(monkeypatch, tmp_path)
+    with telemetry.operation("cli.question"):
+        pass
+    next(tmp_path.glob("*.jsonl")).open("a", encoding="utf-8").write("not json\n")
+
+    assert trace_view.main(["--dir", str(tmp_path)]) == 0
+    assert "cli.question  success" in capsys.readouterr().out
+    assert trace_view.main(["--dir", str(tmp_path / "missing")]) == 1
+    assert "No trace found" in capsys.readouterr().err

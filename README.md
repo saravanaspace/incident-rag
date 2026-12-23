@@ -297,7 +297,7 @@ Saved progress and earlier-mode sharing appear as `operation.reused` events
 with an `origin` of `saved_progress` or `earlier_mode`, never as provider
 spans; budget stops appear as `budget_reached` skip events and a partial
 outcome.
-See the [seven-ticket map](.scratch/incident-rag-observability/map.md) and
+See the [ticket map](.scratch/incident-rag-observability/map.md) and
 [approved spec](.scratch/incident-rag-observability/spec.md).
 
 Telemetry is enabled by default and stays on the local machine. Each top-level
@@ -351,7 +351,25 @@ total `null`. `failure_count` and `not_run_count` explain a partial outcome
 file's `incomplete` status. Provider timing covers the whole application-level
 call, including SDK retries, excluding the separate `evaluation.pacing_wait`.
 
-To inspect a trace, filter the JSONL streams by its ID: the `Trace ID:` line
+For a readable view, `make traces` lists recent traces (newest first, with root,
+outcome, duration and span count), `make trace` prints the latest one and
+`make trace ID=<trace id>` prints a specific one as an indented tree of stages,
+outcomes, durations, safe counts and skipped/reused events. It reads
+`INCIDENT_RAG_LOG_DIR` (default `data/telemetry/`) including rotated backups,
+shows only fields already in the allowlisted records, and starts no telemetry
+of its own:
+
+```text
+ui.question  success  1.53s  retrieval_mode=hybrid user_present=True
+└ pipeline.answer  success  1.53s  ...
+  ├ pipeline.retrieval  success  106ms  retrieval_mode=hybrid
+  │ ├ pipeline.embedding  success  32ms  batch_size=1
+  │ ├ · skipped pipeline.denial_classification (not_applicable)
+  │ └ pipeline.fusion  success  0ms  candidate_count=32
+  └ pipeline.generation  success  1.42s  generation_tokens=2044
+```
+
+To inspect the raw records instead, filter the JSONL streams by its ID: the `Trace ID:` line
 that a CLI workflow prints to stderr, or the one shown under an answer in
 `make ui`. Each process writes its own file, so search the whole directory
 (`data/telemetry/` by default):
@@ -382,7 +400,8 @@ response validation, with fixed-reason skip events for stages that did not run.
 With `INCIDENT_RAG_TELEMETRY_ENABLED=false` no ID is shown.
 
 The shared pipeline remains the agreed behavior seam, with offline tests using
-the existing workflow boundaries. All seven tickets are implemented; see
+the existing workflow boundaries. All seven tickets are implemented, plus the
+terminal trace reader of ticket 08; see
 [verification and review](docs/agents/verification.md#observability-acceptance).
 
 ## Screenshots
@@ -606,7 +625,7 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
 - **Operational logging and tracing: implemented.** Issues 01–07 provide the
   payload-free recorder, question traces, UI associations, corpus/discovery/
   ingestion and retrieval-only and answer-level evaluation, tracked by the
-  [seven implementation tickets](.scratch/incident-rag-observability/map.md).
+  [implementation tickets](.scratch/incident-rag-observability/map.md).
   This does not implement the audit log deferred by Phase 3.
 
 Further reading:
