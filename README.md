@@ -264,13 +264,13 @@ Set `RETRIEVAL_MODE=vector` or pass `--retrieval-mode vector` for vector only.
 
 ## Operational logging and tracing
 
-Issues 01–04 implement the shared recorder, CLI workflow roots, question
-pipeline stages, Corpus verification and Candidate discovery. A question trace
-covers access/manifest validation, Index opening, embedding, vector retrieval,
-distance-only denial classification, hybrid keyword search and fusion,
-generation, and response validation when those stages execute. Skipped work is
-identified by fixed-reason events;
-standalone retrieval gets its own root without printing an ID. Each submitted
+Issues 01–05 implement the shared recorder, CLI workflow roots, question
+pipeline stages, Corpus verification, Candidate discovery and ingestion. A
+question trace covers access/manifest validation, Index opening, embedding,
+vector retrieval, distance-only denial classification, hybrid keyword search
+and fusion, generation, and response validation when those stages execute.
+Skipped work is identified by fixed-reason events; standalone retrieval gets
+its own root without printing an ID. Each submitted
 UI question retains its trace ID beside its outcome; disabled telemetry shows
 no ID, while unavailable recording remains visible and marks exposed traces
 potentially incomplete. Evaluation-results loading distinguishes a missing
@@ -279,7 +279,12 @@ verification records gate counts and fixed reason codes; discovery records
 accepted/skipped counts and executed fetch, conversion and persistence stages.
 Per-Candidate events use ephemeral ordinals and fixed skip reasons, never
 document identifiers or source text; discovery still writes only unreviewed
-Candidates and does not change the reviewed Manifest. See the
+Candidates and does not change the reviewed Manifest. Ingestion traces Corpus
+validation, Index opening, per-document cache/fetch/conversion/chunking,
+embedding batches and Index mutations. Its counts make unchanged reruns
+visible: skipped embedding and write events appear without fabricated stages.
+Ingestion events use ephemeral ordinals and exclude source metadata and content.
+See the
 [seven-ticket map](.scratch/incident-rag-observability/map.md) and
 [approved spec](.scratch/incident-rag-observability/spec.md).
 
@@ -309,6 +314,13 @@ latency. Crashes, rotation and sink failures can leave incomplete traces, so
 these diagnostics are best-effort and are not an audit log. Generation-stage
 durations include SDK-owned retries; individual attempts are not recorded, and
 telemetry does not change retry behavior.
+
+`make ingest` prints its trace ID to stderr. Filter that trace to compare
+`added_count`, `unchanged_count`, `removed_count`, `drifted_count` and
+`added_chunk_count` across runs. Cache hits, unchanged documents and other
+skipped work have fixed-reason events; telemetry never records per-document
+identifiers, source text or embeddings. A second unchanged ingestion should
+not contain embedding or Index-add spans for those documents.
 
 To inspect a CLI trace, filter the JSONL stream by its stderr ID, for example:
 

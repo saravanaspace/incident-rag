@@ -10,13 +10,13 @@ Source: [approved logging and tracing spec](./spec.md).
 | [02: Explain retrieval, generation and unsuccessful questions](./issues/02-trace-shared-pipeline-stages.md) | 01 | Detailed shared-pipeline stages, access-safe outcomes and standalone retrieval. | [pipeline.py](../../src/incident_rag/pipeline.py), [telemetry.py](../../src/incident_rag/telemetry.py), [test_pipeline.py](../../tests/test_pipeline.py), [test_access.py](../../tests/test_access.py), [conftest.py](../../tests/conftest.py), [README](../../README.md), [verification](../../docs/agents/verification.md) |
 | [03: Make question traces usable in Streamlit](./issues/03-expose-streamlit-traces.md) | 01 | Question IDs, rerun-safe recording status and evaluation-results loading diagnostics. | [ui.py](../../src/incident_rag/ui.py), [test_cli_ui.py](../../tests/test_cli_ui.py), [README](../../README.md), [verification](../../docs/agents/verification.md) |
 | [04: Trace corpus verification and Candidate discovery](./issues/04-trace-corpus-verification-and-discovery.md) | 01 | [corpus.py](../../src/incident_rag/corpus.py), [discover.py](../../src/incident_rag/discover.py), [telemetry.py](../../src/incident_rag/telemetry.py), [test_corpus.py](../../tests/test_corpus.py), [test_discover.py](../../tests/test_discover.py), [README](../../README.md), [verification](../../docs/agents/verification.md) |
-| [05: Trace ingestion and demonstrate idempotency](./issues/05-trace-ingestion.md) | 01 | Ingestion stages, safe change counts and unchanged second-run evidence. |
+| [05: Trace ingestion and demonstrate idempotency](./issues/05-trace-ingestion.md) | 01 | [ingest.py](../../src/incident_rag/ingest.py), [corpus.py](../../src/incident_rag/corpus.py), [telemetry.py](../../src/incident_rag/telemetry.py), [test_ingest.py](../../tests/test_ingest.py), [README](../../README.md), [verification](../../docs/agents/verification.md) |
 | [06: Trace retrieval-only evaluation runs](./issues/06-trace-retrieval-only-evaluation.md) | 02 | Correlated evaluation retrieval and results persistence with unchanged scoring. |
 | [07: Trace answer/Judge evaluation, budgets and resume](./issues/07-trace-answer-evaluation-and-resume.md) | 06 | Answer/Judge stages, pacing, partial outcomes and reuse-aware accounting. |
 
 ## Working the frontier
 
-- Issues 01–04 are resolved; 05 and 06 can proceed independently.
+- Issues 01–05 are resolved; 06 can now proceed.
 - Resolve 06 before starting 07.
 - These are prerequisite edges, not a requirement to finish unrelated workflows before evaluation.
 - Every ticket includes its own behavior tests and directly related documentation. No preliminary refactor or separate test-only ticket is required.

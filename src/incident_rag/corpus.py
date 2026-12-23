@@ -262,7 +262,7 @@ def save_manifest(candidates: Sequence[CandidateDocument], path: Path) -> None:
 
 def require_ingestion_enabled(path: Path = MANIFEST_PATH) -> tuple[CandidateDocument, ...]:
     """Return the approved documents, or raise unless 20 to 30 are approved."""
-    report = evaluate_corpus(load_manifest(path))
+    report = verify_corpus(path)
     if not report.ingestion_enabled:
         raise RuntimeError(format_report(report))
     return report.approved_documents

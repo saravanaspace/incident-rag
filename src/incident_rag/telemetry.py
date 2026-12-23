@@ -50,6 +50,7 @@ _ERROR_TYPES = {
 }
 _ATTRIBUTE_KEYS = {
     "added_count",
+    "added_chunk_count",
     "answer_count",
     "answer_cost_usd",
     "answer_tokens",
@@ -140,6 +141,11 @@ _ATTRIBUTE_STRINGS: dict[str, set[str]] = {
         "discovery.candidate",
         "discovery.conversion",
         "discovery.persist",
+        "ingestion.cache_read",
+        "ingestion.conversion",
+        "ingestion.embedding",
+        "ingestion.index_add",
+        "ingestion.index_delete",
     },
 }
 _logger = logging.getLogger("incident_rag.local_telemetry")
