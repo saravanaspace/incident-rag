@@ -482,6 +482,17 @@ def _record_skipped_stages(stages: Sequence[str], reason: str) -> None:
         )
 
 
+_RETRIEVAL_STAGES = (
+    "pipeline.access_validation",
+    "pipeline.index_open",
+    "pipeline.embedding",
+    "pipeline.vector_retrieval",
+    "pipeline.denial_classification",
+    "pipeline.keyword_search",
+    "pipeline.fusion",
+)
+
+
 def _record_no_source_skips(mode: str) -> None:
     _record_skipped_stages(
         (
@@ -508,19 +519,10 @@ def _failure_skip_reason(error: BaseException) -> str:
     return "upstream_failure"
 
 
-def _record_retrieval_skips_after_failure(
+def _record_skips_after_failed_stage(
     failed_stage: str, mode: str, denied_source_urls: set[str], reason: str
 ) -> None:
-    stages = (
-        "pipeline.access_validation",
-        "pipeline.index_open",
-        "pipeline.embedding",
-        "pipeline.vector_retrieval",
-        "pipeline.denial_classification",
-        "pipeline.keyword_search",
-        "pipeline.fusion",
-    )
-    for stage in stages[stages.index(failed_stage) + 1 :]:
+    for stage in _RETRIEVAL_STAGES[_RETRIEVAL_STAGES.index(failed_stage) + 1 :]:
         stage_reason = reason
         if stage == "pipeline.denial_classification" and not denied_source_urls:
             if reason not in {"invalid_manifest", "no_permitted_sources"}:
@@ -549,7 +551,7 @@ def _record_retrieval_skips_on_failure(
             error, AccessDeniedError
         ):
             reason = "no_permitted_sources"
-        _record_retrieval_skips_after_failure(
+        _record_skips_after_failed_stage(
             failed_stage, mode, denied_source_urls, reason
         )
         raise
@@ -692,7 +694,7 @@ def answer_question(
             attributes={"reason": "no_retrieved_chunks"},
         )
         telemetry.set_current_attributes(
-            {"answer_cost_usd": 0.0, "answer_tokens": None}
+            {"answer_cost_usd": 0.0, "answer_tokens": 0}
         )
         return AnswerResult(
             answer=ABSTENTION_MESSAGE,

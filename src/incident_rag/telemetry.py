@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import json
 import logging
 import math
@@ -26,7 +28,7 @@ SCHEMA_VERSION = 1
 MAX_RECORD_BYTES = 16 * 1024
 MAX_FILE_BYTES = 5 * 1024 * 1024
 BACKUP_COUNT = 4
-_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR"}
+_LEVELS = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40}
 _OUTCOMES = {"success", "abstained", "denied", "error", "partial", "cancelled"}
 _ERROR_TYPES = {
     "AccessDeniedError",
@@ -223,7 +225,10 @@ class _JsonlHandler(logging.Handler):
             encoded = _serialize(payload)
             self._write(encoded + b"\n")
             setattr(log_record, "telemetry_written", True)
-        except (OSError, ValueError):
+        except ValueError:
+            # An oversized core record is dropped; it is not a sink failure.
+            setattr(log_record, "telemetry_written", False)
+        except OSError:
             setattr(log_record, "telemetry_written", False)
             _sink_failed(self)
 
@@ -494,6 +499,12 @@ def _emit(payload: dict[str, object]) -> bool:
     return getattr(record, "telemetry_written", False)
 
 
+def _record_level(event_name: str, outcome: str | None) -> str:
+    if event_name == "operation.diagnostic":
+        return "WARNING"
+    return "ERROR" if outcome == "error" else "INFO"
+
+
 def _record_payload(
     event_name: str,
     span: Span,
@@ -508,7 +519,7 @@ def _record_payload(
     payload: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
         "timestamp": _timestamp(),
-        "level": "INFO",
+        "level": _record_level(event_name, outcome),
         "event": event_name,
         "operation": safe_operation,
         "trace_id": span.trace_id,
@@ -559,7 +570,12 @@ def _error_attributes(error: BaseException) -> dict[str, object]:
 def _exception_outcome(error: BaseException) -> str:
     if type(error).__name__ == "AccessDeniedError":
         return "denied"
-    if isinstance(error, (KeyboardInterrupt, GeneratorExit)) or type(error).__name__ == "CancelledError":
+    if isinstance(error, (
+        KeyboardInterrupt,
+        GeneratorExit,
+        asyncio.CancelledError,
+        concurrent.futures.CancelledError,
+    )):
         return "cancelled"
     return "error"
 
@@ -642,6 +658,13 @@ def event(
     if current is None or _status != "available":
         return
     if event_name not in {"operation.skipped", "operation.reused", "operation.diagnostic"}:
+        return
+    # The level filters only extra diagnostics, never lifecycle or skip/reuse records.
+    if (
+        event_name == "operation.diagnostic"
+        and _configuration is not None
+        and _LEVELS[_record_level(event_name, None)] < _LEVELS[_configuration.level]
+    ):
         return
     event_attributes = dict(attributes or {})
     if operation_name is not None:

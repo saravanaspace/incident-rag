@@ -99,27 +99,38 @@ def render_result(result: AnswerResult) -> None:
             st.text(chunk.text)
 
 
+def _trace_eval_results_load(
+    outcome: str, reason: str | None, error: Exception | None
+) -> None:
+    """Trace a results-loading outcome once per session, not on every rerun."""
+    if st.session_state.get("eval_results_traced") == outcome:
+        return
+    st.session_state["eval_results_traced"] = outcome
+    with telemetry.operation("ui.eval_results_load") as span:
+        if reason is not None:
+            telemetry.event("operation.diagnostic", attributes={"reason": reason})
+        if error is not None:
+            span.set_outcome("error")
+            span.set_error(error)
+
+
 def render_eval_results() -> None:
+    results = None
     missing = False
-    unreadable_message: str | None = None
+    unreadable_error: eval_results.ResultsUnreadableError | None = None
     try:
-        with telemetry.operation("ui.eval_results_load") as span:
-            try:
-                results = eval_results.load_results()
-            except eval_results.ResultsMissingError:
-                telemetry.event(
-                    "operation.diagnostic", attributes={"reason": "results_missing"}
-                )
-                results = None
-                missing = True
-            except eval_results.ResultsUnreadableError as error:
-                span.set_outcome("error")
-                span.set_error(error)
-                telemetry.event(
-                    "operation.diagnostic", attributes={"reason": "results_unreadable"}
-                )
-                results = None
-                unreadable_message = str(error)
+        results = eval_results.load_results()
+    except eval_results.ResultsMissingError:
+        missing = True
+    except eval_results.ResultsUnreadableError as error:
+        unreadable_error = error
+    try:
+        if missing:
+            _trace_eval_results_load("missing", "results_missing", None)
+        elif unreadable_error is not None:
+            _trace_eval_results_load("unreadable", "results_unreadable", unreadable_error)
+        else:
+            _trace_eval_results_load("loaded", None, None)
     except telemetry.TelemetryConfigurationError:
         st.error("Telemetry configuration is invalid.")
         return
@@ -132,7 +143,7 @@ def render_eval_results() -> None:
             st.info("No eval results yet. Run `make eval` to produce them.")
         else:
             st.error(
-                f"The eval results file could not be used: {unreadable_message}. "
+                f"The eval results file could not be used: {unreadable_error}. "
                 "Re-run `make eval`."
             )
         return
@@ -202,6 +213,10 @@ with ask_tab:
         st.session_state["history"] = []
     st.session_state["history_user"] = user
     history: list[_QuestionOutcome] = st.session_state.setdefault("history", [])
+    if _recording_unavailable():
+        st.warning(
+            "Local telemetry recording is unavailable; new question traces may be incomplete."
+        )
     try:
         default_mode = retrieval_mode()
     except ValueError as error:

@@ -413,7 +413,7 @@ def test_ui_marks_trace_incomplete_when_sink_fails_after_root_start(
     def fail_question_finish(handler: telemetry._JsonlHandler, record: bytes) -> None:
         nonlocal write_count
         write_count += 1
-        if write_count == 6:
+        if write_count == 4:
             raise OSError("sink failure sentinel")
         original_write(handler, record)
 

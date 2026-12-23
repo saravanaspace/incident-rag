@@ -1117,7 +1117,7 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
                 return 1
             print(format_comparison_report(results))
             print(f"Results written to {RESULTS_PATH}")
-            if results["status"] == "complete":
+            if args.retrieval_only or results["status"] == "complete":
                 return 0
             span.set_outcome("partial")
             return 2

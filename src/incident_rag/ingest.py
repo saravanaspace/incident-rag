@@ -134,6 +134,10 @@ def ingest(
             text_hash = content_hash(text)
             if text_hash != document.content_sha256:
                 drifted.append(document.source_url)
+                telemetry.event(
+                    "operation.diagnostic",
+                    attributes={"reason": "drifted", "ordinal": ordinal},
+                )
             with telemetry.operation("ingestion.chunking"):
                 chunks = chunk_text(text)
             if not chunks:

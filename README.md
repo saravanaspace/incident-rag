@@ -100,7 +100,7 @@ Set variables in `.env` (copy [`.env.example`](.env.example)) or in the environm
 | `RETRIEVAL_MODE` | Default retrieval mode for `ask` and `ui`: `vector` or `hybrid` (`make eval` always runs both unless `--modes` is given) | `hybrid` |
 | `EMBEDDING_MODEL` | Local [fastembed](https://github.com/qdrant/fastembed) embedding model | `BAAI/bge-small-en-v1.5` |
 | `INCIDENT_RAG_TELEMETRY_ENABLED` | Enables local application operational logs; accepts exactly lowercase `true` or `false`. `false` disables files, records, IDs and telemetry warnings and ignores the other telemetry settings | `true` |
-| `INCIDENT_RAG_LOG_LEVEL` | Additional diagnostic threshold (`DEBUG`, `INFO`, `WARNING`, `ERROR`); lifecycle records remain enabled at every threshold and DEBUG never captures payloads | `INFO` |
+| `INCIDENT_RAG_LOG_LEVEL` | Additional diagnostic threshold (`DEBUG`, `INFO`, `WARNING`, `ERROR`). Diagnostic events are `WARNING` records, so `ERROR` drops them; lifecycle and skip/reuse records remain at every threshold, failed finishes are `ERROR` records, and DEBUG adds only safe diagnostic stack locations and never captures payloads | `INFO` |
 | `INCIDENT_RAG_LOG_DIR` | Directory for process-specific local JSON Lines streams | `data/telemetry/` |
 
 `make eval` saves progress to `data/eval-progress.json` after each completed

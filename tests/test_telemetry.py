@@ -515,3 +515,21 @@ def test_separate_processes_write_distinct_streams(
     streams = list(tmp_path.glob("*.jsonl"))
     assert len(streams) == 2
     assert len({path.name.split("-")[2] for path in streams}) == 2
+
+
+def test_error_level_drops_diagnostics_but_keeps_lifecycle_and_skips(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    _configure(monkeypatch, tmp_path, "ERROR")
+    telemetry._reset_for_tests()
+    with telemetry.operation("pipeline.answer"):
+        telemetry.event("operation.diagnostic", attributes={"reason": "drifted"})
+        telemetry.event("operation.skipped", attributes={"reason": "not_applicable"})
+    telemetry._reset_for_tests()
+    events = [
+        json.loads(line)["event"]
+        for path in tmp_path.glob("*.jsonl*")
+        for line in path.read_text().splitlines()
+    ]
+    assert "operation.diagnostic" not in events
+    assert {"operation.started", "operation.skipped", "operation.finished"} <= set(events)

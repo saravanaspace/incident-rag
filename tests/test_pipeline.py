@@ -203,7 +203,7 @@ def test_no_user_abstention_records_skips_without_opening_index_or_calling_provi
     root = next(record for record in finishes if record["operation"] == "pipeline.answer")
     assert root["outcome"] == "abstained"
     assert root["attributes"]["answer_cost_usd"] == 0.0
-    assert root["attributes"]["answer_tokens"] is None
+    assert root["attributes"]["answer_tokens"] == 0
     assert "pipeline.index_open" not in {record["operation"] for record in starts}
     assert "pipeline.embedding" not in {record["operation"] for record in starts}
     assert "pipeline.generation" not in {record["operation"] for record in starts}
