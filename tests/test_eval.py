@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import incident_rag.eval as evalset
 import incident_rag.judge as judge_mod
+import incident_rag.eval_progress as progress_module
 import incident_rag.pipeline as pipeline
 import pytest
 from incident_rag.corpus import (
@@ -1302,6 +1303,8 @@ def test_budget_stop_is_a_partial_trace_with_skipped_work(tmp_path: Path, index:
     assert len(calls) == 2 and results["status"] == "incomplete"
     skipped = _events(records, "operation.skipped", "evaluation.answer")
     assert [r["attributes"]["reason"] for r in skipped] == ["budget_reached"] * 3
+    judge_skipped = _events(records, "operation.skipped", "evaluation.judge")
+    assert [r["attributes"]["reason"] for r in judge_skipped][:3] == ["budget_reached"] * 3
     assert root["outcome"] == "partial"
     assert root["attributes"]["answer_count"] == 2
     assert root["attributes"]["not_run_count"] == sum(
@@ -1351,6 +1354,26 @@ def test_progress_write_failure_is_attributed_to_the_persistence_stage(
     assert persist["outcome"] == "error" and root["outcome"] == "error"
     assert _started(records, "evaluation.answer") == []
     assert "progress-path-sentinel" not in json.dumps(records)
+
+
+def test_progress_failure_after_a_call_keeps_run_usage(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = progress_module.ProgressStore.put
+
+    def failing_put(self: Any, mode: str, stage: str, *args: Any, **kwargs: Any) -> None:
+        if stage == "answers":
+            raise OSError("disk full")
+        original(self, mode, stage, *args, **kwargs)
+
+    monkeypatch.setattr(progress_module.ProgressStore, "put", failing_put)
+
+    with pytest.raises(OSError):
+        _run(tmp_path, {})
+
+    (root,) = _run_roots(_records(tmp_path))
+    assert root["outcome"] == "error"
+    assert root["attributes"]["answer_count"] == 1
 
 
 def test_answer_eval_results_write_failure_is_traced_and_propagated(

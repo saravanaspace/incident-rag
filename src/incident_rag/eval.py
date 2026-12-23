@@ -644,11 +644,17 @@ def run_answer_eval(
         )
 
     def skip_for_budget(stage: str, ordinal: int, question_span: telemetry.Span) -> None:
-        telemetry.event(
-            "operation.skipped",
-            operation_name=stage,
-            attributes={"ordinal": ordinal, "reason": "budget_reached"},
-        )
+        # An unrun answer also means its Judge call cannot run.
+        for skipped in (
+            ("evaluation.answer", "evaluation.judge")
+            if stage == "evaluation.answer"
+            else (stage,)
+        ):
+            telemetry.event(
+                "operation.skipped",
+                operation_name=skipped,
+                attributes={"ordinal": ordinal, "reason": "budget_reached"},
+            )
         question_span.set_outcome("partial")
 
     def run_mode(mode: str, earlier: Sequence[str]) -> dict[str, Any]:
@@ -881,15 +887,31 @@ def run_answer_eval(
         }
 
     results = _combine(retrieval_results)
-    for index, mode in enumerate(modes):
-        with telemetry.operation(
-            "evaluation.mode",
-            {"retrieval_mode": mode, "question_count": len(questions)},
-        ) as mode_span:
-            body = run_mode(mode, modes[:index])
-            if any(body[s][k] for s in ("answers", "judge") for k in ("failures", "not_run")):
-                mode_span.set_outcome("partial")
-        results["modes"][mode].update(body)
+    try:
+        for index, mode in enumerate(modes):
+            with telemetry.operation(
+                "evaluation.mode",
+                {"retrieval_mode": mode, "question_count": len(questions)},
+            ) as mode_span:
+                body = run_mode(mode, modes[:index])
+                if any(
+                    body[s][k] for s in ("answers", "judge") for k in ("failures", "not_run")
+                ):
+                    mode_span.set_outcome("partial")
+            results["modes"][mode].update(body)
+    finally:
+        # Recorded even when a persistence failure unwinds the run.
+        telemetry.set_current_attributes(
+            {
+                "answer_count": answer_usage.calls,
+                "judge_count": judge_usage.calls,
+                "answer_reuse_count": reused["answers"] + reused["shared_answers"],
+                "judge_reuse_count": reused["judgements"] + reused["shared_judgements"],
+                "retrieval_reuse_count": retrieval_reused,
+                **answer_usage.attributes("answer"),
+                **judge_usage.attributes("judge"),
+            }
+        )
     incomplete = any(
         body[section][key]
         for body in results["modes"].values()
@@ -910,11 +932,6 @@ def run_answer_eval(
     }
     telemetry.set_current_attributes(
         {
-            "answer_count": answer_usage.calls,
-            "judge_count": judge_usage.calls,
-            "answer_reuse_count": reused["answers"] + reused["shared_answers"],
-            "judge_reuse_count": reused["judgements"] + reused["shared_judgements"],
-            "retrieval_reuse_count": retrieval_reused,
             "failure_count": sum(
                 len(body[s]["failures"])
                 for body in results["modes"].values()
@@ -925,8 +942,6 @@ def run_answer_eval(
                 for body in results["modes"].values()
                 for s in ("answers", "judge")
             ),
-            **answer_usage.attributes("answer"),
-            **judge_usage.attributes("judge"),
         }
     )
     _persist_results(results, results_path)
