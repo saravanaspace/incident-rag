@@ -40,8 +40,9 @@ LLM answers vary between runs. Before calling a changed answer a regression, rer
 
 ## Observability acceptance
 
-Issues 01–02 implement the shared recorder, CLI question roots and shared
-pipeline stages. Issues 03–07 remain pending. Apply the remaining checks as
+Issues 01–03 implement the shared recorder, CLI question roots, shared
+pipeline stages and Streamlit question associations. Issues 04–07 remain
+pending. Apply the remaining checks as
 the corresponding
 [implementation tickets](../../.scratch/incident-rag-observability/map.md) land;
 this checklist is not evidence that unimplemented workflows work. Use the

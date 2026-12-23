@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Explain retrieval, generation and unsuccessful questions.
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Each retrieval-only evaluation invocation owns one root and exposes one CLI trace ID after recording starts. Nested standalone-capable retrieval reuses that root and emits no extra command IDs.
 - [ ] Mode/question operations correlate actual shared retrieval stages to the run. Question ordinals are consistent across modes within the invocation; categories and selected Retrieval mode are allowed, while raw questions, unvalidated question IDs and source/User identifiers are not.

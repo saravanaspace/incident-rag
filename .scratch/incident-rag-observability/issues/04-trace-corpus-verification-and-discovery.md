@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: Trace a CLI question from start to finish.
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Verification and discovery each produce a correlated root with the approved safe outcomes and exactly one CLI trace ID after recording starts. Direct public workflow calls also get tracing, nesting under an existing operation when present.
 - [ ] Verification records executed validation and the Corpus gate outcome with safe aggregate counts/reason codes, preserving eligibility rules, reports, return values and existing exit behavior.

@@ -1,12 +1,14 @@
 """Single-file Streamlit page; all retrieval and generation lives in the pipeline."""
 
 import os
+from dataclasses import dataclass
 
 import streamlit as st
 from openai import OpenAIError
 
-from incident_rag import corpus, eval_results
+from incident_rag import corpus, eval_results, telemetry
 from incident_rag.pipeline import (
+    AccessDeniedError,
     DEFAULT_RETRIEVAL_MODE,
     RETRIEVAL_MODES,
     AnswerResult,
@@ -14,6 +16,62 @@ from incident_rag.pipeline import (
     format_metrics,
     retrieval_mode,
 )
+
+
+@dataclass(frozen=True)
+class _QuestionOutcome:
+    question: str
+    result: AnswerResult | None
+    error: str | None
+    trace_id: str | None
+    recording_unavailable: bool
+
+
+def _recording_unavailable() -> bool:
+    try:
+        unavailable = telemetry.recording_status() == "unavailable"
+    except telemetry.TelemetryConfigurationError:
+        return False
+    if unavailable:
+        st.session_state["telemetry_unavailable"] = True
+    return unavailable or st.session_state.get("telemetry_unavailable", False)
+
+
+def _submit_question(question: str, mode: str, user: str | None) -> _QuestionOutcome:
+    result: AnswerResult | None = None
+    message: str | None = None
+    try:
+        with telemetry.operation(
+            "ui.question",
+            {"retrieval_mode": mode, "user_present": bool(user)},
+        ) as span:
+            try:
+                answer_result = answer_question(question, mode=mode, user=user)
+            except (ValueError, RuntimeError, OpenAIError) as error:
+                span.set_outcome(
+                    "denied" if isinstance(error, AccessDeniedError) else "error"
+                )
+                span.set_error(error)
+                message = str(error)
+            else:
+                span.set_outcome("abstained" if answer_result.abstained else "success")
+                result = answer_result
+    except telemetry.TelemetryConfigurationError:
+        return _QuestionOutcome(
+            question,
+            None,
+            "Telemetry configuration is invalid.",
+            None,
+            False,
+        )
+    status_unavailable = telemetry.recording_status() == "unavailable"
+    return _QuestionOutcome(
+        question,
+        result,
+        message,
+        span.visible_trace_id,
+        status_unavailable,
+    )
 
 
 def render_result(result: AnswerResult) -> None:
@@ -42,13 +100,41 @@ def render_result(result: AnswerResult) -> None:
 
 
 def render_eval_results() -> None:
+    missing = False
+    unreadable_message: str | None = None
     try:
-        results = eval_results.load_results()
-    except eval_results.ResultsMissingError:
-        st.info("No eval results yet. Run `make eval` to produce them.")
+        with telemetry.operation("ui.eval_results_load") as span:
+            try:
+                results = eval_results.load_results()
+            except eval_results.ResultsMissingError:
+                telemetry.event(
+                    "operation.diagnostic", attributes={"reason": "results_missing"}
+                )
+                results = None
+                missing = True
+            except eval_results.ResultsUnreadableError as error:
+                span.set_outcome("error")
+                span.set_error(error)
+                telemetry.event(
+                    "operation.diagnostic", attributes={"reason": "results_unreadable"}
+                )
+                results = None
+                unreadable_message = str(error)
+    except telemetry.TelemetryConfigurationError:
+        st.error("Telemetry configuration is invalid.")
         return
-    except eval_results.ResultsUnreadableError as error:
-        st.error(f"The eval results file could not be used: {error}. Re-run `make eval`.")
+    if _recording_unavailable():
+        st.warning(
+            "Local telemetry recording is unavailable; new question traces may be incomplete."
+        )
+    if results is None:
+        if missing:
+            st.info("No eval results yet. Run `make eval` to produce them.")
+        else:
+            st.error(
+                f"The eval results file could not be used: {unreadable_message}. "
+                "Re-run `make eval`."
+            )
         return
 
     if not results.complete:
@@ -115,7 +201,7 @@ with ask_tab:
     if "history_user" not in st.session_state or st.session_state["history_user"] != user:
         st.session_state["history"] = []
     st.session_state["history_user"] = user
-    history: list[tuple[str, AnswerResult]] = st.session_state.setdefault("history", [])
+    history: list[_QuestionOutcome] = st.session_state.setdefault("history", [])
     try:
         default_mode = retrieval_mode()
     except ValueError as error:
@@ -128,14 +214,23 @@ with ask_tab:
         help="Hybrid fuses BM25 keyword and vector rankings; its chunk scores are rank scores.",
     )
     if question := st.chat_input("Ask a question"):
-        try:
-            with st.spinner("Searching postmortems..."):
-                history.append((question, answer_question(question, mode=mode, user=user)))
-        except (ValueError, RuntimeError, OpenAIError) as error:
-            st.error(str(error))
+        with st.spinner("Searching postmortems..."):
+            outcome = _submit_question(question, mode, user)
+            history.append(outcome)
+            if outcome.recording_unavailable:
+                st.session_state["telemetry_unavailable"] = True
 
-    for past_question, past_result in history:
+    for outcome in history:
         with st.chat_message("user"):
-            st.write(past_question)
+            st.write(outcome.question)
         with st.chat_message("assistant"):
-            render_result(past_result)
+            if outcome.trace_id:
+                st.caption(f"Trace ID: {outcome.trace_id}")
+                if outcome.recording_unavailable:
+                    st.warning("Recording stopped; this trace may be incomplete.")
+            elif outcome.recording_unavailable:
+                st.warning("Recording was unavailable; this question has no trace ID.")
+            if outcome.error is not None:
+                st.error(outcome.error)
+            elif outcome.result is not None:
+                render_result(outcome.result)

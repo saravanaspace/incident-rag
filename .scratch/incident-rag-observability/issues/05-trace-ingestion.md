@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: Trace a CLI question from start to finish.
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] An ingestion command has one root and one stderr trace ID after recording starts. Direct public ingestion calls get their own root only when no caller context exists; nested checks and shared helpers do not create duplicate roots or print extra IDs.
 - [ ] Executed verification, Index opening, cache hit/miss, fetch, conversion, chunking, embedding batches and Index addition/replacement/deletion are represented by correlated stages/events as appropriate. Do not add network requests, embedding calls or per-Chunk tracing merely for diagnostics.

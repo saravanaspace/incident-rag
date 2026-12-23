@@ -264,12 +264,16 @@ Set `RETRIEVAL_MODE=vector` or pass `--retrieval-mode vector` for vector only.
 
 ## Operational logging and tracing
 
-Issues 01 and 02 implement the shared recorder, CLI question roots and shared
+Issues 01–03 implement the shared recorder, CLI question roots, shared
 pipeline stages. A question trace covers access/manifest validation, Index
 opening, embedding, vector retrieval, distance-only denial classification,
 hybrid keyword search and fusion, generation, and response validation when
 those stages execute. Skipped work is identified by fixed-reason events;
-standalone retrieval gets its own root without printing an ID. The UI, corpus,
+standalone retrieval gets its own root without printing an ID. Each submitted
+UI question retains its trace ID beside its outcome; disabled telemetry shows
+no ID, while unavailable recording remains visible and marks exposed traces
+potentially incomplete. Evaluation-results loading distinguishes a missing
+file from an unreadable one without adding payloads to telemetry. Corpus,
 discovery, ingestion and evaluation workflows remain pending. See the
 [seven-ticket map](.scratch/incident-rag-observability/map.md) and
 [approved spec](.scratch/incident-rag-observability/spec.md).
@@ -449,8 +453,8 @@ natural next steps (see [Project status](#project-status-and-further-reading)).
 - **Access control and PII handling** (not built): every document is visible to every question and nothing is redacted.
 - **Caching and rate limits** (not built): no answer cache; only the eval is paced.
 - **Operational logging and tracing** (partially implemented): local,
-  payload-free CLI and shared-pipeline traces; UI, corpus, ingestion and
-  evaluation coverage remain pending. See the
+  payload-free CLI, shared-pipeline and Streamlit question traces; corpus,
+  discovery, ingestion and evaluation coverage remain pending. See the
   [approved scope](#operational-logging-and-tracing). Metrics servers, hosted
   dashboards and audit logging remain out of scope.
 - **Eval at scale** (not built): the eval set is 35 questions run on demand, and the *Judge* is approximate.
@@ -529,9 +533,9 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
   Incremental indexing, PII handling and an audit log were not specified or built.
 - **Phase 4 (this write-up): implemented, pending review.** The README rewrite, with no change to
   application behaviour; acceptance report: [`docs/evidence/phase4-acceptance.md`](docs/evidence/phase4-acceptance.md). Spec: [`.scratch/incident-rag-phase4/spec.md`](.scratch/incident-rag-phase4/spec.md).
-- **Operational logging and tracing: in progress.** Issues 01–02 provide the
-  payload-free recorder, CLI question roots and shared-pipeline stages; UI and
-  other workflows remain tracked by the
+- **Operational logging and tracing: in progress.** Issues 01–03 provide the
+  payload-free recorder, CLI question roots, shared-pipeline stages and UI
+  question associations; other workflows remain tracked by the
   [seven implementation tickets](.scratch/incident-rag-observability/map.md).
   This does not implement the audit log deferred by Phase 3.
 
