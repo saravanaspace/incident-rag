@@ -117,6 +117,60 @@ def test_main_exit_code_reflects_gate(tmp_path: Path, capsys: pytest.CaptureFixt
     assert "Approved 2 of 20" in capsys.readouterr().out
 
 
+def test_verify_corpus_records_safe_gate_counts_and_reason_codes(tmp_path: Path) -> None:
+    rejected = replace(
+        LICENSED,
+        title="corpus-content-sentinel",
+        source_url="https://private.example/corpus-sentinel",
+        content_sha256="invalid-hash-sentinel",
+    )
+    manifest = _write(tmp_path / "manifest.json", _many(19) + [rejected])
+
+    report = corpus.verify_corpus(manifest)
+
+    assert not report.ingestion_enabled
+    records = [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    verification = next(
+        record
+        for record in records
+        if record["event"] == "operation.started"
+        and record["operation"] == "corpus.verification"
+    )
+    gate = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "corpus.gate"
+    )
+    assert verification["parent_span_id"] is None
+    assert gate["attributes"]["candidate_count"] == 20
+    assert gate["attributes"]["source_count"] == 19
+    assert gate["attributes"]["skipped_count"] == 1
+    assert gate["attributes"]["ingestion_enabled"] is False
+    assert any(
+        record["event"] == "operation.diagnostic"
+        and record["attributes"]["reason"] == "invalid_content_hash"
+        for record in records
+    )
+    assert "corpus-content-sentinel" not in json.dumps(records)
+    assert "private.example" not in json.dumps(records)
+    assert "invalid-hash-sentinel" not in json.dumps(records)
+
+
+def test_corpus_cli_exposes_one_trace_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = _write(tmp_path / "manifest.json", _many(20))
+
+    assert corpus.main([str(manifest)]) == 0
+
+    assert capsys.readouterr().err.count("Trace ID: ") == 1
+
+
 def test_committed_manifest_passes_the_gate() -> None:
     report = corpus.evaluate_corpus(corpus.load_manifest())
     assert report.rejected == ()

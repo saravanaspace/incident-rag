@@ -4,6 +4,7 @@
 /data/corpus-candidates*.json
 /data/eval-latest.json
 /data/eval-progress.json
+/data/telemetry/
 
 # Environment-based credentials
 .env

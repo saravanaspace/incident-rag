@@ -103,7 +103,7 @@ def test_access_bounds_retrieved_chunks_citations_prompt_and_answer(
 
 @pytest.mark.parametrize("mode", pipeline.RETRIEVAL_MODES)
 def test_restricted_best_match_returns_generic_access_denial_without_generation(
-    access_index: tuple[Path, Mock], mode: str
+    access_index: tuple[Path, Mock], mode: str, tmp_path: Path
 ) -> None:
     _, client = access_index
 
@@ -113,6 +113,102 @@ def test_restricted_best_match_returns_generic_access_denial_without_generation(
     assert RESTRICTED_URL not in str(error.value)
     assert RESTRICTED_TEXT not in str(error.value)
     client.chat.completions.create.assert_not_called()
+    records = [
+        json.loads(line)
+        for line in next((tmp_path / "telemetry").glob("*.jsonl"))
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    rendered = json.dumps(records)
+    for sentinel in ("bob", "ZX9 timeout", RESTRICTED_URL, RESTRICTED_TEXT):
+        assert sentinel not in rendered
+    root = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished" and record["operation"] == "pipeline.answer"
+    )
+    assert root["outcome"] == "denied"
+    failures = [
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and "error_type" in record.get("attributes", {})
+    ]
+    assert len(failures) == 1
+    assert failures[0]["operation"] == "pipeline.denial_classification"
+    assert failures[0]["attributes"]["error_type"] == "AccessDeniedError"
+    assert {
+        record["attributes"]["stage"]: record["attributes"]["reason"]
+        for record in records
+        if record["event"] == "operation.skipped"
+    }["pipeline.generation"] == "access_denied"
+
+
+@pytest.mark.parametrize("mode", pipeline.RETRIEVAL_MODES)
+def test_index_open_failure_records_downstream_stages_as_skipped(
+    access_index: tuple[Path, Mock],
+    monkeypatch: MonkeyPatch,
+    mode: str,
+) -> None:
+    manifest, client = access_index
+    monkeypatch.setattr(
+        pipeline,
+        "open_collection",
+        Mock(side_effect=pipeline.IndexNotReadyError("index unavailable")),
+    )
+
+    with pytest.raises(pipeline.IndexNotReadyError):
+        pipeline.answer_question("ZX9 timeout", mode=mode, user="alice")
+
+    records = [
+        json.loads(line)
+        for line in next((manifest.parent / "telemetry").glob("*.jsonl"))
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    skipped = {
+        record["attributes"]["stage"]: record["attributes"]["reason"]
+        for record in records
+        if record["event"] == "operation.skipped"
+    }
+    assert skipped["pipeline.embedding"] == "upstream_failure"
+    assert skipped["pipeline.vector_retrieval"] == "upstream_failure"
+    assert skipped["pipeline.denial_classification"] == "not_applicable"
+    assert skipped["pipeline.generation"] == "upstream_failure"
+    assert skipped["pipeline.response_validation"] == "upstream_failure"
+    keyword_reason = "upstream_failure" if mode == "hybrid" else "not_applicable"
+    assert skipped["pipeline.keyword_search"] == keyword_reason
+    assert skipped["pipeline.fusion"] == keyword_reason
+    client.chat.completions.create.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", pipeline.RETRIEVAL_MODES)
+def test_generation_failure_records_response_validation_as_skipped(
+    access_index: tuple[Path, Mock], mode: str
+) -> None:
+    manifest, client = access_index
+    client.chat.completions.create.side_effect = RuntimeError("provider sentinel")
+
+    with pytest.raises(RuntimeError, match="provider sentinel"):
+        pipeline.answer_question("ZX9 timeout", mode=mode, user="alice")
+
+    records = [
+        json.loads(line)
+        for line in next((manifest.parent / "telemetry").glob("*.jsonl"))
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert {
+        record["attributes"]["reason"]
+        for record in records
+        if record["event"] == "operation.skipped"
+        and record["attributes"]["stage"] == "pipeline.response_validation"
+    } == {"upstream_failure"}
+    assert "pipeline.response_validation" not in {
+        record["operation"]
+        for record in records
+        if record["event"] == "operation.started"
+    }
 
 
 def test_denied_vector_probe_requests_only_distances() -> None:
@@ -155,6 +251,23 @@ def test_invalid_access_manifest_fails_closed_even_after_a_successful_query(
     assert RESTRICTED_URL not in str(error.value)
     assert RESTRICTED_TEXT not in str(error.value)
     client.chat.completions.create.assert_not_called()
+    records = [
+        json.loads(line)
+        for line in next((manifest.parent / "telemetry").glob("*.jsonl"))
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    rendered = json.dumps(records)
+    assert RESTRICTED_URL not in rendered
+    assert RESTRICTED_TEXT not in rendered
+    manifest_errors = [
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "pipeline.access_validation"
+        and record.get("attributes", {}).get("error_type") == "AccessManifestError"
+    ]
+    assert len(manifest_errors) == 2
 
 
 @pytest.mark.parametrize("mode", pipeline.RETRIEVAL_MODES)

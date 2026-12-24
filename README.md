@@ -26,7 +26,7 @@ The user selector is a simulation for testing, **not authentication**. Details:
 - [Commands](#commands)
 - [Configuration](#configuration)
 - [Architecture](#architecture)
-- [Operational logging and tracing (approved, not implemented)](#operational-logging-and-tracing-approved-not-implemented)
+- [Operational logging and tracing](#operational-logging-and-tracing)
 - [Screenshots](#screenshots)
 - [Evaluation results](#evaluation-results)
 - [What failed](#what-failed)
@@ -99,6 +99,9 @@ Set variables in `.env` (copy [`.env.example`](.env.example)) or in the environm
 | `INCIDENT_RAG_USER` | User for `ask`, `eval` and the UI default, matched exactly (case-sensitive); a simulation, not authentication. Unset means no user: nothing is accessible, `ask` abstains, and `eval` scoring runs refuse to start | none |
 | `RETRIEVAL_MODE` | Default retrieval mode for `ask` and `ui`: `vector` or `hybrid` (`make eval` always runs both unless `--modes` is given) | `hybrid` |
 | `EMBEDDING_MODEL` | Local [fastembed](https://github.com/qdrant/fastembed) embedding model | `BAAI/bge-small-en-v1.5` |
+| `INCIDENT_RAG_TELEMETRY_ENABLED` | Enables local application operational logs; accepts exactly lowercase `true` or `false`. `false` disables files, records, IDs and telemetry warnings and ignores the other telemetry settings | `true` |
+| `INCIDENT_RAG_LOG_LEVEL` | Additional diagnostic threshold (`DEBUG`, `INFO`, `WARNING`, `ERROR`). Diagnostic events are `WARNING` records, so `ERROR` drops them; lifecycle and skip/reuse records remain at every threshold, failed finishes are `ERROR` records, and DEBUG adds only safe diagnostic stack locations and never captures payloads | `INFO` |
+| `INCIDENT_RAG_LOG_DIR` | Directory for process-specific local JSON Lines streams | `data/telemetry/` |
 
 `make eval` saves progress to `data/eval-progress.json` after each completed
 stage and resumes it on rerun when the run configuration (eval set, corpus and
@@ -259,76 +262,147 @@ follow first retrieval and are shared by the prompt, CLI and UI.
 comparison without lowering hit rate or MRR ([ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md)).
 Set `RETRIEVAL_MODE=vector` or pass `--retrieval-mode vector` for vector only.
 
-## Operational logging and tracing (approved, not implemented)
+## Operational logging and tracing
 
-**Status: design approved on 2026-12-22; implementation has not started.**
-The current app reports latency, estimated cost and command errors, but does not
-yet emit the operational records or trace IDs described here. The
-[approved spec](.scratch/incident-rag-observability/spec.md) defines the behavior;
-the [seven-ticket map](.scratch/incident-rag-observability/map.md) records its
-implementation slices and blockers. Ticket 01 can start immediately.
+Issues 01–07 implement the shared recorder, CLI workflow roots, question
+pipeline stages, Corpus verification, Candidate discovery, ingestion and
+retrieval-only and answer-level evaluation. A question trace covers access/manifest validation,
+Index opening, embedding, vector retrieval, distance-only denial
+classification, hybrid keyword search and fusion, generation, and response
+validation when those stages execute. Skipped work is identified by
+fixed-reason events; standalone retrieval gets its own root without printing an
+ID. Each submitted UI question retains its trace ID beside its outcome;
+disabled telemetry shows no ID, while unavailable recording remains visible
+and marks exposed traces potentially incomplete. Evaluation-results loading
+distinguishes a missing file from an unreadable one without adding payloads to
+telemetry. Corpus
+verification records gate counts and fixed reason codes; discovery records
+accepted/skipped counts and executed fetch, conversion and persistence stages.
+Per-Candidate events use ephemeral ordinals and fixed skip reasons, never
+document identifiers or source text; discovery still writes only unreviewed
+Candidates and does not change the reviewed Manifest. Ingestion traces Corpus
+validation, Index opening, per-document cache/fetch/conversion/chunking,
+embedding batches and Index mutations. Its counts make unchanged reruns
+visible: skipped embedding and write events appear without fabricated stages.
+Ingestion events use ephemeral ordinals and exclude source metadata and
+content.
+Retrieval-only evaluation traces one run across each mode and question, using
+per-run ordinals, fixed categories and the selected mode. Scores for denied
+retrievals remain unchanged; answer and Judge work are marked not applicable,
+not executed. Results persistence is traced, while questions, question IDs,
+source metadata and User names remain excluded.
+Answer-level evaluation extends the same run/mode/question structure with
+executed answer, Judge, pacing-wait and progress/results persistence stages.
+Saved progress and earlier-mode sharing appear as `operation.reused` events
+with an `origin` of `saved_progress` or `earlier_mode`, never as provider
+spans; budget stops appear as `budget_reached` skip events and a partial
+outcome.
+See the [ticket map](.scratch/incident-rag-observability/map.md) and
+[approved spec](.scratch/incident-rag-observability/spec.md).
 
-The approved feature will:
+Telemetry is enabled by default and stays on the local machine. Each top-level
+CLI workflow, including `make verify-corpus` and `make discover-corpus`, prints
+one `Trace ID: ...` line to stderr after its root start record is written;
+existing stdout and exit behavior are unchanged. Set
+`INCIDENT_RAG_TELEMETRY_ENABLED=false` to turn recording off. Active settings
+are read once per process; malformed values fail before the workflow starts.
+If the validly configured sink cannot be opened or written, the app warns once,
+continues the workflow, and stops attempting telemetry until restart. A trace ID
+printed before a later sink failure may refer to an incomplete trace.
 
-- Trace CLI/UI questions, corpus verification, Candidate discovery, ingestion,
-  retrieval-only and answer/Judge evaluation, pacing, progress persistence and
-  evaluation-results loading through one shared telemetry mechanism.
-- Correlate each operation with executed child stages, UTC timestamps, durations,
-  safe counters and distinct answer, Abstention, denial, error, partial and
-  cancellation outcomes. Skipped/reused work gets explanatory events, not
-  fabricated provider calls.
-- Print one `Trace ID: ...` line on stderr for each top-level CLI workflow after
-  recording starts, leaving answer stdout unchanged. The UI will show an ID
-  beside each submitted question's outcome, including denials/errors, and clear
-  associations when the simulated User changes.
-- Keep operational records local and payload-free at every verbosity: no
-  questions, answers, prompts, retrieved text, embeddings, document/User
-  identifiers, source hashes/URLs, credentials, headers, raw exception messages
-  or provider bodies. Safe application stack locations are allowed. This
-  restriction does not sanitize existing output emitted independently by
-  dependencies.
-- Record each evaluation invocation with a fresh trace, label saved/cross-mode
-  reuse and count only newly executed provider work toward newly incurred usage
-  and cost. Existing evaluation results, scoring and cache schemas stay unchanged.
+Each process writes UTF-8 JSON Lines to a uniquely named file under
+`data/telemetry/` by default. Records are allowlisted and exclude questions,
+answers, prompts, evidence, document and User identifiers, URLs, secrets,
+provider bodies and raw exception text at every diagnostic level. This does not
+sanitize independent output from third-party dependencies.
 
-### Planned settings
+Streams are written synchronously, rotate at 5 MiB with four backups, and are
+bounded to approximately 25 MiB plus one record per process. Individual
+records are limited to 16 KiB. New telemetry directories/files use owner-only
+permissions where supported; restrict access to any pre-existing or custom
+directory yourself. Rotation is not a global disk quota: remove old process
+streams manually when no longer needed. Synchronous writes can add local I/O
+latency. Crashes, rotation and sink failures can leave incomplete traces, so
+these diagnostics are best-effort and are not an audit log. Generation-stage
+durations include SDK-owned retries; individual attempts are not recorded, and
+telemetry does not change retry behavior.
 
-These settings **do not take effect yet**. They are separate from the live
-[Configuration](#configuration) table and [`.env.example`](.env.example) until
-the corresponding implementation lands.
+`make ingest` prints its trace ID to stderr. Filter that trace to compare
+`added_count`, `unchanged_count`, `removed_count`, `drifted_count` and
+`added_chunk_count` across runs. Cache hits, unchanged documents and other
+skipped work have fixed-reason events; telemetry never records per-document
+identifiers, source text or embeddings. A second unchanged ingestion should
+not contain embedding or Index-add spans for those documents.
 
-| Planned variable | Approved behavior | Planned default |
-| --- | --- | --- |
-| `INCIDENT_RAG_TELEMETRY_ENABLED` | Exactly lowercase `true` or `false`; OFF disables records, files, trace-ID indicators and telemetry warnings, and bypasses unused directory/level validation | `true` |
-| `INCIDENT_RAG_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR`; filters extra diagnostics, never lifecycle or required skip/reuse records; DEBUG still excludes payloads | `INFO` |
-| `INCIDENT_RAG_LOG_DIR` | Local directory for process-specific UTF-8 JSON Lines streams | Project's `data/telemetry/` directory |
+`make eval ARGS=--retrieval-only` prints a run trace ID to stderr. Follow its
+mode and question spans by ordinal and retrieval mode; ordinals align across
+modes, and category is recorded without question text or question IDs. Denials
+retain their existing zero-retrieval scoring treatment. No generation or Judge
+call is made, and results persistence appears only when it executes.
 
-Settings will be read once at first workflow initialization and fixed until
-restart. Malformed active settings will fail explicitly before workflow work;
-filesystem failures will instead warn once and disable recording until restart,
-while preserving the application's original result or error. The UI will keep
-recording-unavailable status visible across reruns. An already exposed trace ID
-may then identify an incomplete trace, not successful delivery.
+Plain `make eval` also prints one trace ID. Each resumed invocation gets a
+fresh trace with no link to earlier ones. On the root `evaluation.run` span,
+`answer_count` and `judge_count` are calls newly executed, while
+`answer_reuse_count`, `judge_reuse_count` and `retrieval_reuse_count` are
+reused work; tokens and cost cover executed calls only, so saved or shared
+results are never charged twice. Unknown usage or cost is `null` and makes that
+total `null`. `failure_count` and `not_run_count` explain a partial outcome
+(budget stop or failed calls), which matches exit status 2 and the results
+file's `incomplete` status. Provider timing covers the whole application-level
+call, including SDK retries, excluding the separate `evaluation.pacing_wait`.
 
-Writes will be synchronous and thread-safe, with owner-only creation permissions
-where supported. Each process stream will rotate at 5 MiB with four backups
-(approximately 25 MiB plus at most one bounded record); each record is limited
-to 16 KiB. **This is not a total disk quota:** streams left by earlier processes
-need manual cleanup. The implementation must exclude the default log directory
-from version control; custom directories remain the operator's responsibility.
+For a readable view, `make traces` lists recent traces (newest first, with root,
+outcome, duration and span count), `make trace` prints the latest one and
+`make trace ID=<trace id>` prints a specific one as an indented tree of stages,
+outcomes, durations, safe counts and skipped/reused events. It reads
+`INCIDENT_RAG_LOG_DIR` (default `data/telemetry/`) including rotated backups,
+shows only fields already in the allowlisted records, and starts no telemetry
+of its own:
 
-After implementation, use the displayed ID to filter a chosen JSONL stream's
-`trace_id` field with a standard JSON tool. No dashboard or dedicated trace-query
-command is planned. Crashes, sink failures and rotation can leave incomplete
-traces, and synchronous writes can add local I/O latency. Provider timings will
-include SDK retries without showing individual attempts. This is operational
-diagnostics, **not an audit log**, a hosted telemetry service, a metrics server
-or an OpenTelemetry export guarantee.
+```text
+ui.question  success  1.53s  retrieval_mode=hybrid user_present=True
+└ pipeline.answer  success  1.53s  ...
+  ├ pipeline.retrieval  success  106ms  retrieval_mode=hybrid
+  │ ├ pipeline.embedding  success  32ms  batch_size=1
+  │ ├ · skipped pipeline.denial_classification (not_applicable)
+  │ └ pipeline.fusion  success  0ms  candidate_count=32
+  └ pipeline.generation  success  1.42s  generation_tokens=2044
+```
 
-Acceptance guidance is in
-[verification and review](docs/agents/verification.md#observability-acceptance-planned).
-The shared pipeline remains the main test seam, with existing workflow and
-Streamlit tests covering their entry points; tests remain offline.
+To inspect the raw records instead, filter the JSONL streams by its ID: the `Trace ID:` line
+that a CLI workflow prints to stderr, or the one shown under an answer in
+`make ui`. Each process writes its own file, so search the whole directory
+(`data/telemetry/` by default):
+
+```sh
+TRACE_ID=<trace id>
+grep -h "$TRACE_ID" data/telemetry/*.jsonl                                    # raw records
+jq -c --arg id "$TRACE_ID" 'select(.trace_id == $id)' data/telemetry/*.jsonl  # if jq is installed
+```
+
+Without `jq`, print each finished stage's outcome, duration and attributes:
+
+```sh
+uv run python - "$TRACE_ID" <<'EOF'
+import glob, json, sys
+for path in sorted(glob.glob("data/telemetry/*.jsonl")):
+    for line in open(path, encoding="utf-8"):
+        r = json.loads(line)
+        if r.get("trace_id") == sys.argv[1] and r["event"] != "operation.started":
+            print(r["event"], r["operation"], r.get("outcome", ""), r.get("duration_ms", ""), r.get("attributes", {}))
+EOF
+```
+
+To try this from the UI, run `make ui`, pick a user under "Act as user", ask a
+question and use the Trace ID shown beneath the answer. A question trace should
+show access validation, index open, embedding, retrieval, generation and
+response validation, with fixed-reason skip events for stages that did not run.
+With `INCIDENT_RAG_TELEMETRY_ENABLED=false` no ID is shown.
+
+The shared pipeline remains the agreed behavior seam, with offline tests using
+the existing workflow boundaries. All seven tickets are implemented, plus the
+terminal trace reader of ticket 08; see
+[verification and review](docs/agents/verification.md#observability-acceptance).
 
 ## Screenshots
 
@@ -454,9 +528,9 @@ remains.
 
 ## Scaling further
 
-**None of this is built.** Operational logging and tracing now have an
-[approved design and implementation tickets](#operational-logging-and-tracing-approved-not-implemented);
-the other items are sketches beyond a local prototype, not commitments.
+**None of the scaling options are built.** Operational logging and tracing have
+partial implementation; the other items are sketches beyond a local prototype,
+not commitments.
 The remaining Phase 3 stretch goals (incremental indexing,
 PII handling and an audit log) were not attempted; they are the
 natural next steps (see [Project status](#project-status-and-further-reading)).
@@ -467,10 +541,11 @@ natural next steps (see [Project status](#project-status-and-further-reading)).
 - **Reranking and query rewriting** (not built): retrieval is one pass, with no second-stage ranking or rewritten queries.
 - **Access control and PII handling** (not built): every document is visible to every question and nothing is redacted.
 - **Caching and rate limits** (not built): no answer cache; only the eval is paced.
-- **Operational logging and tracing** (approved, not built): local, payload-free
-  correlated traces across existing workflows; see the
-  [approved scope](#operational-logging-and-tracing-approved-not-implemented).
-  Metrics servers, hosted dashboards and audit logging remain out of scope.
+- **Operational logging and tracing** (partially implemented): local,
+  payload-free question, corpus, discovery, ingestion and retrieval-only and
+  answer-level evaluation traces. See the
+  [approved scope](#operational-logging-and-tracing). Metrics servers, hosted
+  dashboards and audit logging remain out of scope.
 - **Eval at scale** (not built): the eval set is 35 questions run on demand, and the *Judge* is approximate.
 
 ## Corpus and licensing
@@ -547,10 +622,10 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
   Incremental indexing, PII handling and an audit log were not specified or built.
 - **Phase 4 (this write-up): implemented, pending review.** The README rewrite, with no change to
   application behaviour; acceptance report: [`docs/evidence/phase4-acceptance.md`](docs/evidence/phase4-acceptance.md). Spec: [`.scratch/incident-rag-phase4/spec.md`](.scratch/incident-rag-phase4/spec.md).
-- **Operational logging and tracing: approved, not implemented.** The follow-on
-  covers existing workflows without changing retrieval, Access control or
-  evaluation scoring. [Spec](.scratch/incident-rag-observability/spec.md);
-  [seven implementation tickets and dependencies](.scratch/incident-rag-observability/map.md).
+- **Operational logging and tracing: implemented.** Issues 01–07 provide the
+  payload-free recorder, question traces, UI associations, corpus/discovery/
+  ingestion and retrieval-only and answer-level evaluation, tracked by the
+  [implementation tickets](.scratch/incident-rag-observability/map.md).
   This does not implement the audit log deferred by Phase 3.
 
 Further reading:

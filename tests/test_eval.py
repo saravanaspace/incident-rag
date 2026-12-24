@@ -4,8 +4,11 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import Mock
 
 import incident_rag.eval as evalset
+import incident_rag.judge as judge_mod
+import incident_rag.eval_progress as progress_module
 import incident_rag.pipeline as pipeline
 import pytest
 from incident_rag.corpus import (
@@ -253,23 +256,351 @@ def test_retrieval_only_scores_distinct_sources_and_writes_latest_file(
     assert saved["index"]["chunks"] == 4 and saved["timestamp"]
 
 
+@pytest.mark.parametrize("level", ["INFO", "DEBUG"])
 def test_main_retrieval_only_runs_without_generation_key(
-    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    index: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    level: str,
 ) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("INCIDENT_RAG_LOG_LEVEL", level)
     monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
+    monkeypatch.setattr(pipeline, "OpenAI", pytest.fail)
+    monkeypatch.setattr(judge_mod, "judge_answer", pytest.fail)
 
     code = evalset.main(
         ["--retrieval-only", "--user", "alice", "--path", str(_synthetic_set(tmp_path))],
         known_sources=set(SRC.values()),
     )
 
-    out = capsys.readouterr().out
+    captured = capsys.readouterr()
+    out = captured.out
     assert code == 0
     assert "overall.hit_rate" in out and "overall.mrr" in out
     assert "vector" in out and "hybrid" in out and "answers." not in out
+    assert "Trace ID:" not in out
+    assert captured.err.count("Trace ID: ") == 1
     saved = json.loads((tmp_path / "latest.json").read_text(encoding="utf-8"))
     assert list(saved["modes"]) == ["vector", "hybrid"]
+    records = [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    trace_ids = {
+        record["trace_id"]
+        for record in records
+        if record["operation"] == "cli.retrieval_evaluation"
+    }
+    assert len(trace_ids) == 1
+    trace_id = next(iter(trace_ids))
+    trace_records = [record for record in records if record["trace_id"] == trace_id]
+    roots = [
+        record
+        for record in trace_records
+        if record["event"] == "operation.started"
+        and record["parent_span_id"] is None
+    ]
+    assert [record["operation"] for record in roots] == ["cli.retrieval_evaluation"]
+    started_span_ids = {
+        record["span_id"]
+        for record in trace_records
+        if record["event"] == "operation.started"
+    }
+    assert all(
+        record["parent_span_id"] in started_span_ids
+        for record in trace_records
+        if record["parent_span_id"] is not None
+    )
+    questions = [
+        record
+        for record in trace_records
+        if record["event"] == "operation.started"
+        and record["operation"] == "evaluation.question"
+    ]
+    ordinals_by_mode = {
+        mode: [
+            record["attributes"]["ordinal"]
+            for record in questions
+            if record["attributes"]["retrieval_mode"] == mode
+        ]
+        for mode in ("vector", "hybrid")
+    }
+    assert ordinals_by_mode == {"vector": [1, 2, 3, 4, 5], "hybrid": [1, 2, 3, 4, 5]}
+    assert {record["attributes"]["category"] for record in questions} == {
+        "factual",
+        "cross-document",
+        "unanswerable",
+    }
+    assert any(
+        record["event"] == "operation.finished"
+        and record["operation"] == "evaluation.results_persist"
+        for record in trace_records
+    )
+    assert any(
+        record["event"] == "operation.started"
+        and record["operation"] == "pipeline.vector_retrieval"
+        for record in trace_records
+    )
+    for skipped_stage in ("evaluation.answer", "evaluation.judge"):
+        assert any(
+            record["event"] == "operation.skipped"
+            and record["attributes"]["stage"] == skipped_stage
+            and record["attributes"]["reason"] == "not_applicable"
+            for record in trace_records
+        )
+    assert not any(
+        record["event"] == "operation.started"
+        and record["operation"] in {"pipeline.generation", "evaluation.judge"}
+        for record in trace_records
+    )
+    assert "near a" not in json.dumps(trace_records)
+    assert "alice" not in json.dumps(trace_records)
+    assert not any(url in json.dumps(trace_records) for url in SRC.values())
+
+
+def test_retrieval_denial_keeps_zero_score_and_records_safe_reason(
+    tmp_path: Path, index: None
+) -> None:
+    question_path = _write(
+        tmp_path, [_q("private-id-sentinel", "factual", [SRC["a"]])]
+    )
+    questions = evalset.load_eval_set(question_path, known_sources=set(SRC.values()))
+    retrieve = Mock(side_effect=pipeline.AccessDeniedError("denial-error-sentinel"))
+
+    results = evalset.run_retrieval_eval(
+        questions,
+        eval_path=question_path,
+        mode="vector",
+        user="private-user-sentinel",
+        retrieve=retrieve,
+    )
+
+    assert results["metrics"]["overall"] == {"hit_rate": 0.0, "mrr": 0.0}
+    retrieve.assert_called_once_with(questions[0].question, "vector")
+    records = [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert any(
+        record["event"] == "operation.diagnostic"
+        and record["operation"] == "evaluation.retrieval"
+        and record["attributes"]["reason"] == "access_denied"
+        for record in records
+    )
+    rendered = json.dumps(records)
+    for sentinel in (
+        "private-id-sentinel",
+        "private-user-sentinel",
+        "denial-error-sentinel",
+        questions[0].question,
+        SRC["a"],
+    ):
+        assert sentinel not in rendered
+
+
+@pytest.mark.parametrize("level", ["INFO", "DEBUG"])
+def test_retrieval_results_write_failure_is_traced_and_propagated(
+    tmp_path: Path,
+    index: None,
+    monkeypatch: pytest.MonkeyPatch,
+    level: str,
+) -> None:
+    monkeypatch.setenv("INCIDENT_RAG_LOG_LEVEL", level)
+    question_path = _write(tmp_path, [_q("f1", "factual", [SRC["a"]])])
+    blocker = tmp_path / "write-path-sentinel"
+    blocker.write_text("not a directory", encoding="utf-8")
+    results_path = blocker / "results.json"
+
+    with pytest.raises(OSError):
+        evalset.run_retrieval_comparison(
+            evalset.load_eval_set(question_path, known_sources=set(SRC.values())),
+            eval_path=question_path,
+            results_path=results_path,
+            modes=("vector",),
+            user="alice",
+            retrieve=lambda _question, _mode: [],
+        )
+
+    records = [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    persist_error = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "evaluation.results_persist"
+    )
+    root_error = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "evaluation.run"
+        and record["parent_span_id"] is None
+    )
+    assert persist_error["outcome"] == "error"
+    assert root_error["outcome"] == "error"
+    assert "write-path-sentinel" not in json.dumps(records)
+
+
+def test_missing_index_keeps_cli_error_and_marks_root_failed(
+    tmp_path: Path,
+    index: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
+
+    def fail_open_collection(*, create: bool = False) -> Any:
+        raise pipeline.IndexNotReadyError("missing-index-sentinel")
+
+    monkeypatch.setattr(pipeline, "open_collection", fail_open_collection)
+
+    code = evalset.main(
+        ["--retrieval-only", "--user", "alice", "--path", str(_synthetic_set(tmp_path))],
+        known_sources=set(SRC.values()),
+    )
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "missing-index-sentinel" in captured.err
+    assert captured.err.count("Trace ID: ") == 1
+    assert not (tmp_path / "latest.json").exists()
+    records = [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    root = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "cli.retrieval_evaluation"
+    )
+    assert root["outcome"] == "error"
+    assert any(
+        record["event"] == "operation.finished"
+        and record["operation"] == "pipeline.index_open"
+        and record["outcome"] == "error"
+        for record in records
+    )
+    assert "missing-index-sentinel" not in json.dumps(records)
+    assert "alice" not in json.dumps(records)
+
+
+def test_invalid_manifest_is_reported_on_the_evaluation_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        evalset,
+        "inaccessible_question_ids",
+        Mock(side_effect=pipeline.AccessManifestError("manifest-error-sentinel")),
+    )
+
+    code = evalset.main(
+        ["--retrieval-only", "--user", "alice", "--path", str(_synthetic_set(tmp_path))],
+        known_sources=set(SRC.values()),
+    )
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "manifest-error-sentinel" in captured.err
+    assert captured.err.count("Trace ID: ") == 1
+    records = [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    root = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "cli.retrieval_evaluation"
+    )
+    assert root["outcome"] == "error"
+    assert "manifest-error-sentinel" not in json.dumps(records)
+    assert "alice" not in json.dumps(records)
+
+
+@pytest.mark.parametrize("level", ["INFO", "DEBUG"])
+def test_invalid_eval_set_is_traced_without_recording_its_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    level: str,
+) -> None:
+    monkeypatch.setenv("INCIDENT_RAG_LOG_LEVEL", level)
+    invalid_path = tmp_path / "eval-path-sentinel.json"
+    invalid_path.write_text("{", encoding="utf-8")
+
+    code = evalset.main(
+        ["--retrieval-only", "--user", "alice", "--path", str(invalid_path)],
+        known_sources=set(SRC.values()),
+    )
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Invalid eval set" in captured.err
+    assert captured.err.count("Trace ID: ") == 1
+    records = [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    root = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "cli.retrieval_evaluation"
+    )
+    assert root["outcome"] == "error"
+    assert str(invalid_path) not in json.dumps(records)
+    assert "alice" not in json.dumps(records)
+
+
+@pytest.mark.parametrize("telemetry_mode", ["disabled", "unavailable"])
+def test_telemetry_modes_do_not_change_retrieval_work(
+    telemetry_mode: str,
+    tmp_path: Path,
+    index: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    question_path = _write(tmp_path, [_q("f1", "factual", [SRC["a"]])])
+    questions = evalset.load_eval_set(question_path, known_sources=set(SRC.values()))
+    retrieve = Mock(return_value=[])
+    if telemetry_mode == "disabled":
+        monkeypatch.setenv("INCIDENT_RAG_TELEMETRY_ENABLED", "false")
+        monkeypatch.setenv("INCIDENT_RAG_LOG_LEVEL", "invalid")
+        monkeypatch.setenv("INCIDENT_RAG_LOG_DIR", "")
+    else:
+        blocker = tmp_path / "sink-blocker"
+        blocker.write_text("not a directory", encoding="utf-8")
+        monkeypatch.setenv("INCIDENT_RAG_LOG_DIR", str(blocker))
+
+    results = evalset.run_retrieval_eval(
+        questions,
+        eval_path=question_path,
+        mode="vector",
+        user="alice",
+        retrieve=retrieve,
+    )
+
+    assert results["metrics"]["overall"] == {"hit_rate": 0.0, "mrr": 0.0}
+    retrieve.assert_called_once_with(questions[0].question, "vector")
+    assert not (tmp_path / "telemetry").exists()
+    captured = capsys.readouterr()
+    if telemetry_mode == "disabled":
+        assert captured.err == ""
+    else:
+        assert captured.err.count("warning: local telemetry recording unavailable") == 1
 
 
 # --- answer-level eval ---------------------------------------------------
@@ -322,6 +653,7 @@ def _run(
     modes: tuple[str, ...] = ("vector",),
     eval_path: Path | None = None,
     mode_calls: list[tuple[str, str]] | None = None,
+    progress_path: Path | None = None,
 ) -> tuple[dict[str, Any], list[str], _Clock]:
     from incident_rag.pacing import Pacer
 
@@ -335,7 +667,7 @@ def _run(
         judged_questions.append(question)
         outcome = judge_behaviour.get(question, _judged())
         if isinstance(outcome, Exception):
-            raise outcome
+            raise type(outcome)(*outcome.args)  # a fresh exception per call
         return outcome
 
     def answer(question: str, mode: str) -> Any:
@@ -344,7 +676,7 @@ def _run(
             mode_calls.append((question, mode))
         outcome = behaviour.get(question, _answer(False))
         if isinstance(outcome, Exception):
-            raise outcome
+            raise type(outcome)(*outcome.args)
         return outcome
 
     results = evalset.run_answer_eval(
@@ -360,7 +692,7 @@ def _run(
             rpm, tpm, budget if judge_budget is None else judge_budget,
             clock=clock, sleep=clock.sleep,
         ),
-        progress_path=tmp_path / "progress.json" if progress else None,
+        progress_path=progress_path or (tmp_path / "progress.json" if progress else None),
         fresh=fresh,
         announce=announce,
         modes=modes,
@@ -847,3 +1179,254 @@ def test_main_warns_with_ids_only_when_the_user_cannot_see_expected_sources(
     err = capsys.readouterr().err
     assert "f1" in err and "cannot access" in err
     assert not any(url in err for url in SRC.values())
+
+
+# --- answer-level tracing -------------------------------------------------
+
+
+def _records(tmp_path: Path) -> list[dict[str, Any]]:
+    return [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+
+
+def _started(records: list[dict[str, Any]], operation: str) -> list[dict[str, Any]]:
+    return [
+        r for r in records if r["event"] == "operation.started" and r["operation"] == operation
+    ]
+
+
+def _finished(records: list[dict[str, Any]], operation: str) -> list[dict[str, Any]]:
+    return [
+        r for r in records if r["event"] == "operation.finished" and r["operation"] == operation
+    ]
+
+
+def _events(records: list[dict[str, Any]], event: str, stage: str) -> list[dict[str, Any]]:
+    return [
+        r
+        for r in records
+        if r["event"] == event and r.get("attributes", {}).get("stage") == stage
+    ]
+
+
+def _run_roots(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [r for r in _finished(records, "evaluation.run") if r["parent_span_id"] is None]
+
+
+@pytest.mark.parametrize("level", ["INFO", "DEBUG"])
+def test_answer_eval_trace_matches_executed_work_and_stays_payload_free(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch, level: str
+) -> None:
+    monkeypatch.setenv("INCIDENT_RAG_LOG_LEVEL", level)
+    sentinel = replace(_answer(False), answer="answer-sentinel")
+    behaviour = {"near a": sentinel, "near c": _answer(True, cost=None)}
+
+    results, calls, _ = _run(tmp_path, behaviour, tpm=2500)
+
+    records = _records(tmp_path)
+    assert results["status"] == "complete"
+    assert len(_started(records, "evaluation.answer")) == len(calls) == 5
+    assert len(_started(records, "evaluation.judge")) == 3
+    assert len(_started(records, "evaluation.pacing_wait")) == 8
+    assert len(_events(records, "operation.skipped", "evaluation.judge")) == 2  # abstained
+    span_ids = {r["span_id"]: r for r in _started(records, "evaluation.question")}
+    assert all(
+        r["parent_span_id"] in span_ids for r in _started(records, "evaluation.answer")
+    )
+    (root,) = _run_roots(records)
+    attributes = root["attributes"]
+    assert (attributes["answer_count"], attributes["judge_count"]) == (5, 3)
+    assert attributes["answer_tokens"] == 5000 and attributes["judge_tokens"] == 1200
+    assert attributes["answer_cost_usd"] is None  # abstained answers had unknown cost
+    assert attributes["judge_cost_usd"] == pytest.approx(0.0015)
+    assert root["outcome"] == "success"
+    rendered = json.dumps(records)
+    assert "answer-sentinel" not in rendered and "alice" not in rendered
+    assert SRC["a"] not in rendered
+
+
+def test_resumed_answer_eval_has_a_fresh_trace_and_reports_reuse_not_execution(
+    tmp_path: Path, index: None
+) -> None:
+    _run(tmp_path, {}, progress=True)
+    results, calls, _ = _run(tmp_path, {}, progress=True)
+
+    records = _records(tmp_path)
+    first, second = sorted(_run_roots(records), key=lambda r: r["timestamp"])
+    assert calls == [] and results["resume"]["resumed"] is True
+    assert first["trace_id"] != second["trace_id"]
+    second_records = [r for r in records if r["trace_id"] == second["trace_id"]]
+    assert _started(second_records, "evaluation.answer") == []
+    assert _started(second_records, "evaluation.judge") == []
+    answer_reuse = _events(second_records, "operation.reused", "evaluation.answer")
+    judge_reuse = _events(second_records, "operation.reused", "evaluation.judge")
+    assert {r["attributes"]["origin"] for r in answer_reuse + judge_reuse} == {"saved_progress"}
+    attributes = second["attributes"]
+    assert (attributes["answer_count"], attributes["judge_count"]) == (0, 0)
+    assert (attributes["answer_reuse_count"], attributes["judge_reuse_count"]) == (5, 5)
+    assert attributes["retrieval_reuse_count"] == 5
+    assert attributes["answer_tokens"] == 0 and attributes["answer_cost_usd"] == 0
+    assert first["attributes"]["answer_count"] == 5
+    assert first["attributes"]["retrieval_reuse_count"] == 0
+
+
+def test_cross_mode_sharing_is_reused_not_charged_again(
+    tmp_path: Path, keyword_index: None
+) -> None:
+    results, _, _ = _run(
+        tmp_path, {}, modes=("vector", "hybrid"), eval_path=_keyword_set(tmp_path)
+    )
+
+    records = _records(tmp_path)
+    (root,) = _run_roots(records)
+    assert results["resume"]["answers_shared_across_modes"] == 1
+    assert [r["attributes"]["origin"] for r in _events(records, "operation.reused", "evaluation.answer")] == [
+        "earlier_mode"
+    ]
+    assert [r["attributes"]["origin"] for r in _events(records, "operation.reused", "evaluation.judge")] == [
+        "earlier_mode"
+    ]
+    attributes = root["attributes"]
+    assert (attributes["answer_count"], attributes["judge_count"]) == (3, 3)
+    assert attributes["answer_tokens"] == 3000
+    assert (attributes["answer_reuse_count"], attributes["judge_reuse_count"]) == (1, 1)
+
+
+def test_budget_stop_is_a_partial_trace_with_skipped_work(tmp_path: Path, index: None) -> None:
+    results, calls, _ = _run(tmp_path, {}, budget=2000)
+
+    records = _records(tmp_path)
+    (root,) = _run_roots(records)
+    assert len(calls) == 2 and results["status"] == "incomplete"
+    skipped = _events(records, "operation.skipped", "evaluation.answer")
+    assert [r["attributes"]["reason"] for r in skipped] == ["budget_reached"] * 3
+    judge_skipped = _events(records, "operation.skipped", "evaluation.judge")
+    assert [r["attributes"]["reason"] for r in judge_skipped][:3] == ["budget_reached"] * 3
+    assert root["outcome"] == "partial"
+    assert root["attributes"]["answer_count"] == 2
+    assert root["attributes"]["not_run_count"] == sum(
+        len(results["modes"]["vector"][section]["not_run"]) for section in ("answers", "judge")
+    )
+
+
+@pytest.mark.parametrize("level", ["INFO", "DEBUG"])
+def test_answer_and_judge_failures_are_attributed_to_their_stage_without_payloads(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch, level: str
+) -> None:
+    monkeypatch.setenv("INCIDENT_RAG_LOG_LEVEL", level)
+    behaviour = {"near c": RuntimeError("answer-secret-sentinel")}
+    judge_behaviour = {"near a": RuntimeError("judge-secret-sentinel")}
+
+    results, _, _ = _run(tmp_path, behaviour, judge_behaviour=judge_behaviour)
+
+    records = _records(tmp_path)
+    (root,) = _run_roots(records)
+    assert results["status"] == "incomplete"
+    assert "answer-secret-sentinel" in results["modes"]["vector"]["answers"]["failures"][0]["error"]
+    assert [r["outcome"] for r in _finished(records, "evaluation.answer")].count("error") == 2
+    assert [r["outcome"] for r in _finished(records, "evaluation.judge")].count("error") == 3
+    assert all(
+        r["attributes"]["error_type"] == "RuntimeError"
+        for r in _finished(records, "evaluation.answer")
+        if r["outcome"] == "error"
+    )
+    assert len(_events(records, "operation.skipped", "evaluation.judge")) == 2  # upstream failure
+    assert root["outcome"] == "partial" and root["attributes"]["failure_count"] == 5
+    rendered = json.dumps(records)
+    assert "secret-sentinel" not in rendered
+
+
+def test_progress_write_failure_is_attributed_to_the_persistence_stage(
+    tmp_path: Path, index: None
+) -> None:
+    blocker = tmp_path / "progress-path-sentinel"
+    blocker.write_text("not a directory", encoding="utf-8")
+
+    with pytest.raises(OSError):
+        _run(tmp_path, {}, progress_path=blocker / "progress.json")
+
+    records = _records(tmp_path)
+    (root,) = _run_roots(records)
+    (persist,) = _finished(records, "evaluation.progress_persist")
+    assert persist["outcome"] == "error" and root["outcome"] == "error"
+    assert _started(records, "evaluation.answer") == []
+    assert "progress-path-sentinel" not in json.dumps(records)
+
+
+def test_progress_failure_after_a_call_keeps_run_usage(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = progress_module.ProgressStore.put
+
+    def failing_put(self: Any, mode: str, stage: str, *args: Any, **kwargs: Any) -> None:
+        if stage == "answers":
+            raise OSError("disk full")
+        original(self, mode, stage, *args, **kwargs)
+
+    monkeypatch.setattr(progress_module.ProgressStore, "put", failing_put)
+
+    with pytest.raises(OSError):
+        _run(tmp_path, {})
+
+    (root,) = _run_roots(_records(tmp_path))
+    assert root["outcome"] == "error"
+    assert root["attributes"]["answer_count"] == 1
+
+
+def test_answer_eval_results_write_failure_is_traced_and_propagated(
+    tmp_path: Path, index: None
+) -> None:
+    blocker = tmp_path / "latest.json"
+    blocker.mkdir()
+
+    with pytest.raises(OSError):
+        _run(tmp_path, {})
+
+    records = _records(tmp_path)
+    (persist,) = _finished(records, "evaluation.results_persist")
+    assert persist["outcome"] == "error"
+    assert _run_roots(records)[0]["outcome"] == "error"
+
+
+def test_telemetry_modes_do_not_change_answer_eval_work(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    enabled, enabled_calls, _ = _run(tmp_path, {"near c": _answer(True)})
+    monkeypatch.setenv("INCIDENT_RAG_TELEMETRY_ENABLED", "false")
+    disabled_path = tmp_path / "disabled"
+    disabled_path.mkdir()
+    disabled, disabled_calls, _ = _run(disabled_path, {"near c": _answer(True)})
+
+    assert enabled_calls == disabled_calls
+    assert enabled["modes"] == disabled["modes"] and enabled["status"] == disabled["status"]
+    assert not (disabled_path / "telemetry").exists()
+
+
+def test_answer_cli_prints_one_trace_id_and_a_partial_root(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def answer(question: str, mode: str = "vector", user: str | None = None) -> Any:
+        if question == "near c":
+            raise RuntimeError("provider down")
+        return _answer(False)
+
+    monkeypatch.setattr(pipeline, "answer_question", answer)
+    monkeypatch.setattr(judge_mod, "judge_answer", lambda *args, **kwargs: _judged())
+    monkeypatch.setattr(evalset, "RESULTS_PATH", tmp_path / "latest.json")
+    monkeypatch.setattr(evalset, "PROGRESS_PATH", tmp_path / "progress.json")
+
+    code = evalset.main(
+        ["--user", "alice", "--path", str(_synthetic_set(tmp_path))],
+        known_sources=set(SRC.values()),
+    )
+
+    captured = capsys.readouterr()
+    records = _records(tmp_path)
+    (cli_root,) = _finished(records, "cli.evaluation")
+    assert code == 2 and captured.err.count("Trace ID: ") == 1
+    assert cli_root["outcome"] == "partial"
+    assert f"Trace ID: {cli_root['trace_id']}" in captured.err
+    assert {r["trace_id"] for r in records} == {cli_root["trace_id"]}

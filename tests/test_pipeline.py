@@ -1,6 +1,9 @@
+import json
 import os
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
@@ -8,12 +11,14 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx2
+import incident_rag.cli as cli
 import incident_rag.pipeline as pipeline
+import incident_rag.telemetry as telemetry
 import pytest
 from chromadb.errors import NotFoundError
 from incident_rag.corpus import CandidateDocument, ReuseTerms, SourceFormat, save_manifest
-from openai import OpenAI
-from pytest import MonkeyPatch
+from openai import APIConnectionError, APITimeoutError, OpenAI, RateLimitError
+from pytest import CaptureFixture, MonkeyPatch
 
 
 def _client(
@@ -58,6 +63,11 @@ def _install_providers(monkeypatch: MonkeyPatch, client: Mock, collection: Mock)
         Mock(return_value=SimpleNamespace(get_collection=Mock(return_value=collection))),
     )
     return embed
+
+
+def _telemetry_records(tmp_path: Path) -> list[dict[str, Any]]:
+    stream = next((tmp_path / "telemetry").glob("*.jsonl"))
+    return [json.loads(line) for line in stream.read_text(encoding="utf-8").splitlines()]
 
 
 def test_chunk_text_uses_fixed_size_and_overlap() -> None:
@@ -109,7 +119,113 @@ def test_answer_question_returns_citations_and_scored_retrieved_chunks(
     assert "The team failed over the database to restore service." in prompt
 
 
-def test_answer_question_reports_model_abstention(monkeypatch: MonkeyPatch) -> None:
+@pytest.mark.parametrize("level", ["DEBUG", "INFO", "WARNING", "ERROR"])
+def test_answer_question_records_correlated_stages_without_payloads(
+    monkeypatch: MonkeyPatch, tmp_path: Path, level: str
+) -> None:
+    monkeypatch.setenv("INCIDENT_RAG_LOG_LEVEL", level)
+    usage = SimpleNamespace(
+        prompt_tokens=2_000_000,
+        completion_tokens=500_000,
+        total_tokens=2_500_000,
+    )
+    _install_providers(monkeypatch, _client(usage=usage), _collection())
+
+    result = pipeline.answer_question(
+        "question-secret: how did the service recover?", mode="vector", user="alice"
+    )
+
+    assert not result.abstained
+    records = _telemetry_records(tmp_path)
+    rendered = json.dumps(records)
+    assert "question-secret" not in rendered
+    assert "alice" not in rendered
+    assert "example.com/postmortem" not in rendered
+
+    starts = [record for record in records if record["event"] == "operation.started"]
+    finishes = [record for record in records if record["event"] == "operation.finished"]
+    skipped = [record for record in records if record["event"] == "operation.skipped"]
+    root = next(record for record in starts if record["operation"] == "pipeline.answer")
+    root_finish = next(
+        record for record in finishes if record["span_id"] == root["span_id"]
+    )
+    retrieval = next(record for record in starts if record["operation"] == "pipeline.retrieval")
+    assert root["parent_span_id"] is None
+    assert retrieval["parent_span_id"] == root["span_id"]
+    assert {record["trace_id"] for record in starts} == {root["trace_id"]}
+    assert {record["span_id"] for record in starts} == {
+        record["span_id"] for record in finishes
+    }
+    assert root_finish["outcome"] == "success"
+    assert root_finish["attributes"]["retrieval_mode"] == "vector"
+    assert root_finish["attributes"]["answer_tokens"] == 2_500_000
+    assert root_finish["attributes"]["answer_cost_usd"] == pytest.approx(0.6)
+    assert {
+        record["operation"]
+        for record in starts
+    } >= {
+        "pipeline.access_validation",
+        "pipeline.index_open",
+        "pipeline.embedding",
+        "pipeline.vector_retrieval",
+        "pipeline.generation",
+        "pipeline.response_validation",
+    }
+    assert {
+        record["attributes"]["stage"]: record["attributes"]["reason"] for record in skipped
+    } == {
+        "pipeline.denial_classification": "not_applicable",
+        "pipeline.keyword_search": "not_applicable",
+        "pipeline.fusion": "not_applicable",
+    }
+
+
+def test_no_user_abstention_records_skips_without_opening_index_or_calling_providers(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    client = _client()
+    collection = _collection()
+    embedding = _install_providers(monkeypatch, client, collection)
+
+    result = pipeline.answer_question("no-user question sentinel", mode="vector")
+
+    assert result.abstained
+    assert result.cost_usd == 0.0
+    embedding.assert_not_called()
+    pipeline.PersistentClient.assert_not_called()  # type: ignore[attr-defined]
+    client.chat.completions.create.assert_not_called()
+    records = _telemetry_records(tmp_path)
+    rendered = json.dumps(records)
+    assert "no-user question sentinel" not in rendered
+    assert "operation.started" in rendered
+    starts = [record for record in records if record["event"] == "operation.started"]
+    finishes = [record for record in records if record["event"] == "operation.finished"]
+    root = next(record for record in finishes if record["operation"] == "pipeline.answer")
+    assert root["outcome"] == "abstained"
+    assert root["attributes"]["answer_cost_usd"] == 0.0
+    assert root["attributes"]["answer_tokens"] == 0
+    assert "pipeline.index_open" not in {record["operation"] for record in starts}
+    assert "pipeline.embedding" not in {record["operation"] for record in starts}
+    assert "pipeline.generation" not in {record["operation"] for record in starts}
+    assert {
+        record["attributes"]["stage"]: record["attributes"]["reason"]
+        for record in records
+        if record["event"] == "operation.skipped"
+    } == {
+        "pipeline.index_open": "no_permitted_sources",
+        "pipeline.embedding": "no_permitted_sources",
+        "pipeline.vector_retrieval": "no_permitted_sources",
+        "pipeline.denial_classification": "no_permitted_sources",
+        "pipeline.keyword_search": "not_applicable",
+        "pipeline.fusion": "not_applicable",
+        "pipeline.generation": "no_retrieved_chunks",
+        "pipeline.response_validation": "no_retrieved_chunks",
+    }
+
+
+def test_answer_question_reports_model_abstention(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
     client = _client("INSUFFICIENT_EVIDENCE")
     collection = _collection()
     _install_providers(monkeypatch, client, collection)
@@ -120,6 +236,29 @@ def test_answer_question_reports_model_abstention(monkeypatch: MonkeyPatch) -> N
     assert result.answer == pipeline.ABSTENTION_MESSAGE
     assert result.citations == []
     assert result.retrieved_chunks
+    records = _telemetry_records(tmp_path)
+    root = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished" and record["operation"] == "pipeline.answer"
+    )
+    validation = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "pipeline.response_validation"
+    )
+    generation = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished" and record["operation"] == "pipeline.generation"
+    )
+    assert root["outcome"] == validation["outcome"] == "abstained"
+    assert generation["outcome"] == "success"
+    assert root["attributes"]["answer_tokens"] is None
+    assert root["attributes"]["answer_cost_usd"] is None
+    assert generation["attributes"]["generation_tokens"] is None
+    assert generation["attributes"]["cost_usd"] is None
 
 
 def test_answer_question_uses_configured_models(monkeypatch: MonkeyPatch) -> None:
@@ -178,7 +317,7 @@ def test_answer_question_uses_default_or_configured_generation_endpoint(
 
 
 def test_answer_question_abstains_without_calling_generation_when_nothing_is_retrieved(
-    monkeypatch: MonkeyPatch,
+    monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
     client = _client()
     collection = _collection()
@@ -196,6 +335,23 @@ def test_answer_question_abstains_without_calling_generation_when_nothing_is_ret
     assert result.citations == []
     assert result.retrieved_chunks == []
     client.chat.completions.create.assert_not_called()
+    records = _telemetry_records(tmp_path)
+    root = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished" and record["operation"] == "pipeline.answer"
+    )
+    assert root["outcome"] == "abstained"
+    assert {
+        record["attributes"]["stage"]: record["attributes"]["reason"]
+        for record in records
+        if record["event"] == "operation.skipped"
+    }["pipeline.generation"] == "no_retrieved_chunks"
+    assert "pipeline.generation" not in {
+        record["operation"]
+        for record in records
+        if record["event"] == "operation.started"
+    }
 
 
 def test_answer_question_abstains_when_answer_cites_no_retrieved_source(
@@ -260,7 +416,9 @@ def test_citations_are_numbered_by_source_and_parse_grouped_references(
     assert "[1] A — Co A (https://a.example)\nThird excerpt." in prompt
 
 
-def test_missing_index_fails_before_calling_providers(monkeypatch: MonkeyPatch) -> None:
+def test_missing_index_fails_before_calling_providers(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
     client = _client()
     embed = Mock()
     monkeypatch.setattr(pipeline, "embed", embed)
@@ -275,9 +433,21 @@ def test_missing_index_fails_before_calling_providers(monkeypatch: MonkeyPatch) 
         pipeline.answer_question("Anything?", user="alice")
 
     embed.assert_not_called()
+    records = _telemetry_records(tmp_path)
+    failed_index = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "pipeline.index_open"
+    )
+    assert failed_index["outcome"] == "error"
+    assert failed_index["attributes"]["error_type"] == "IndexNotReadyError"
+    assert "Anything?" not in json.dumps(records)
 
 
-def test_empty_index_fails_before_calling_providers(monkeypatch: MonkeyPatch) -> None:
+def test_empty_index_fails_before_calling_providers(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
     client = _client()
     collection = _collection()
     collection.count.return_value = 0
@@ -287,10 +457,19 @@ def test_empty_index_fails_before_calling_providers(monkeypatch: MonkeyPatch) ->
         pipeline.answer_question("Anything?", user="alice")
 
     embed.assert_not_called()
+    records = _telemetry_records(tmp_path)
+    failed_index = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "pipeline.index_open"
+    )
+    assert failed_index["outcome"] == "error"
+    assert failed_index["attributes"]["error_type"] == "IndexNotReadyError"
 
 
 def test_index_built_with_another_embedding_model_is_rejected(
-    monkeypatch: MonkeyPatch,
+    monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
     client = _client()
     collection = _collection()
@@ -301,6 +480,293 @@ def test_index_built_with_another_embedding_model_is_rejected(
         pipeline.answer_question("Anything?", user="alice")
 
     embed.assert_not_called()
+    records = _telemetry_records(tmp_path)
+    failed_index = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "pipeline.index_open"
+    )
+    assert failed_index["outcome"] == "error"
+    assert failed_index["attributes"]["error_type"] == "IndexNotReadyError"
+    assert "some-other-model" not in json.dumps(records)
+
+
+@pytest.mark.parametrize("failure", ["no_choices", "null_content", "empty_content"])
+def test_malformed_provider_responses_fail_in_response_validation(
+    monkeypatch: MonkeyPatch, tmp_path: Path, failure: str
+) -> None:
+    client = _client()
+    content = None if failure == "null_content" else ""
+    choices = [] if failure == "no_choices" else [
+        SimpleNamespace(message=SimpleNamespace(content=content))
+    ]
+    client.chat.completions.create.return_value = SimpleNamespace(choices=choices, usage=None)
+    _install_providers(monkeypatch, client, _collection())
+
+    with pytest.raises(RuntimeError):
+        pipeline.answer_question("malformed-response question", user="alice")
+
+    records = _telemetry_records(tmp_path)
+    validation = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "pipeline.response_validation"
+    )
+    generation = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished" and record["operation"] == "pipeline.generation"
+    )
+    root = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished" and record["operation"] == "pipeline.answer"
+    )
+    assert validation["outcome"] == "error"
+    assert validation["attributes"]["error_type"] == "RuntimeError"
+    assert generation["outcome"] == "success"
+    assert root["outcome"] == "error"
+    errors = [
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and "error_type" in record.get("attributes", {})
+    ]
+    assert len(errors) == 1
+    assert errors[0]["operation"] == "pipeline.response_validation"
+    assert "malformed-response question" not in json.dumps(records)
+    assert client.chat.completions.create.call_count == 1
+
+
+def _provider_failure_cases() -> list[tuple[BaseException, str, int | None]]:
+    request = httpx2.Request("POST", "https://provider.example/v1/chat/completions")
+    response = httpx2.Response(
+        429,
+        request=request,
+        json={"error": "private provider body sentinel"},
+    )
+    return [
+        (
+            RateLimitError(
+                "private rate-limit body sentinel",
+                response=response,
+                body={"secret": "private provider secret sentinel"},
+            ),
+            "provider_rate_limit",
+            429,
+        ),
+        (APITimeoutError(request=request), "provider_timeout", None),
+        (APIConnectionError(request=request), "provider_connection", None),
+    ]
+
+
+class _UnexpectedProviderError(RuntimeError):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("error", "error_code", "http_status"), _provider_failure_cases()
+)
+def test_provider_failures_are_safe_and_recorded_once_at_generation_stage(
+    monkeypatch: MonkeyPatch,
+    tmp_path: Path,
+    error: BaseException,
+    error_code: str,
+    http_status: int | None,
+) -> None:
+    error.__cause__ = RuntimeError("private chained provider sentinel")
+    client = _client()
+    client.chat.completions.create.side_effect = error
+    _install_providers(monkeypatch, client, _collection())
+
+    with pytest.raises(type(error)):
+        pipeline.answer_question("provider-failure question sentinel", user="alice")
+
+    records = _telemetry_records(tmp_path)
+    rendered = json.dumps(records)
+    for sentinel in (
+        "provider-failure question sentinel",
+        "private rate-limit body sentinel",
+        "private provider body sentinel",
+        "private provider secret sentinel",
+        "private chained provider sentinel",
+    ):
+        assert sentinel not in rendered
+    errors = [
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and "error_type" in record.get("attributes", {})
+    ]
+    assert len(errors) == 1
+    assert errors[0]["operation"] == "pipeline.generation"
+    assert errors[0]["attributes"]["error_code"] == error_code
+    assert errors[0]["attributes"].get("http_status") == http_status
+    client.chat.completions.create.assert_called_once()
+
+
+def test_debug_provider_failure_contains_only_allowlisted_application_frames(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("INCIDENT_RAG_LOG_LEVEL", "DEBUG")
+    failure = _UnexpectedProviderError("private debug provider sentinel")
+    failure.__cause__ = ValueError("private debug chain sentinel")
+    client = _client()
+    client.chat.completions.create.side_effect = failure
+    _install_providers(monkeypatch, client, _collection())
+
+    with pytest.raises(_UnexpectedProviderError):
+        pipeline.answer_question("private debug question sentinel", user="alice")
+
+    records = _telemetry_records(tmp_path)
+    rendered = json.dumps(records)
+    for sentinel in (
+        "private debug provider sentinel",
+        "private debug chain sentinel",
+        "private debug question sentinel",
+        str(tmp_path),
+        "alice",
+    ):
+        assert sentinel not in rendered
+    error = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "pipeline.generation"
+    )
+    assert error["attributes"]["error_code"] == "unexpected_error"
+    assert error["attributes"]["error_type"] == "unexpected_error"
+    frames = error["attributes"]["diagnostic_frames"]
+    assert frames
+    assert all(
+        set(frame) == {"module", "function", "line"}
+        and frame["module"].startswith("incident_rag.")
+        for frame in frames
+    )
+
+
+def test_cli_ancestors_keep_failure_outcome_without_copying_stage_error_details(
+    monkeypatch: MonkeyPatch, tmp_path: Path, capsys: CaptureFixture[str]
+) -> None:
+    failure = RuntimeError("private provider failure sentinel")
+    failure.__cause__ = ValueError("private chained failure sentinel")
+    client = _client()
+    client.chat.completions.create.side_effect = failure
+    _install_providers(monkeypatch, client, _collection())
+
+    assert cli.main(["private question sentinel", "--user", "alice"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.err.count("Trace ID: ") == 1
+    assert "error: private provider failure sentinel" in captured.err
+    records = _telemetry_records(tmp_path)
+    rendered = json.dumps(records)
+    for sentinel in (
+        "private provider failure sentinel",
+        "private chained failure sentinel",
+        "private question sentinel",
+        "alice",
+    ):
+        assert sentinel not in rendered
+    errors = [
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and "error_type" in record.get("attributes", {})
+    ]
+    assert len(errors) == 1
+    assert errors[0]["operation"] == "pipeline.generation"
+    assert {
+        record["operation"]: record["outcome"]
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] in {"cli.question", "pipeline.answer"}
+    } == {"cli.question": "error", "pipeline.answer": "error"}
+
+
+def test_concurrent_questions_have_independent_correlated_traces(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    client = _client()
+    collection = _collection()
+    barrier = threading.Barrier(2)
+
+    def synchronized_embed(_texts: list[str]) -> list[list[float]]:
+        barrier.wait(timeout=10)
+        return [[0.1, 0.2, 0.3]]
+
+    _install_providers(monkeypatch, client, collection)
+    monkeypatch.setattr(pipeline, "embed", Mock(side_effect=synchronized_embed))
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(
+            executor.map(
+                lambda question: pipeline.answer_question(question, mode="vector", user="alice"),
+                ("question-secret-one", "question-secret-two"),
+            )
+        )
+
+    assert all(not result.abstained for result in results)
+    records = _telemetry_records(tmp_path)
+    starts = [record for record in records if record["event"] == "operation.started"]
+    finishes = [record for record in records if record["event"] == "operation.finished"]
+    roots = [
+        record
+        for record in starts
+        if record["operation"] == "pipeline.answer" and record["parent_span_id"] is None
+    ]
+    assert len(roots) == 2
+    assert len({record["trace_id"] for record in roots}) == 2
+    assert {record["span_id"] for record in starts} == {
+        record["span_id"] for record in finishes
+    }
+    spans = {record["span_id"]: record for record in starts}
+    for record in starts:
+        if record["parent_span_id"] is not None:
+            parent = spans[record["parent_span_id"]]
+            assert record["trace_id"] == parent["trace_id"]
+    rendered = json.dumps(records)
+    assert "question-secret-one" not in rendered
+    assert "question-secret-two" not in rendered
+
+
+def test_nested_pipeline_restores_parent_context_after_cancellation(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    client = _client()
+    client.chat.completions.create.side_effect = KeyboardInterrupt
+    _install_providers(monkeypatch, client, _collection())
+
+    with telemetry.operation("test.question_batch") as batch:
+        with pytest.raises(KeyboardInterrupt):
+            pipeline.answer_question("cancellation question sentinel", user="alice")
+        with telemetry.operation("test.next_question") as next_question:
+            pass
+
+    records = _telemetry_records(tmp_path)
+    starts = [record for record in records if record["event"] == "operation.started"]
+    finishes = [record for record in records if record["event"] == "operation.finished"]
+    batch_start = next(record for record in starts if record["operation"] == "test.question_batch")
+    answer_start = next(record for record in starts if record["operation"] == "pipeline.answer")
+    next_start = next(record for record in starts if record["operation"] == "test.next_question")
+    generation_finish = next(
+        record
+        for record in finishes
+        if record["operation"] == "pipeline.generation"
+    )
+    answer_finish = next(
+        record
+        for record in finishes
+        if record["span_id"] == answer_start["span_id"]
+    )
+    assert batch.parent_span_id is None
+    assert next_question.parent_span_id == batch.span_id
+    assert answer_start["parent_span_id"] == batch_start["span_id"]
+    assert next_start["parent_span_id"] == batch_start["span_id"]
+    assert generation_finish["outcome"] == answer_finish["outcome"] == "cancelled"
+    assert "cancellation question sentinel" not in json.dumps(records)
 
 
 def _usage(prompt: int = 2_000_000, completion: int = 500_000) -> SimpleNamespace:
@@ -495,6 +961,31 @@ def test_hybrid_finds_an_exact_keyword_the_vector_ranking_misses(
     assert len(vector) == len(hybrid) == pipeline.TOP_K
     assert "https://k.example/pm" not in [c.citation.source_url for c in vector]
     assert "https://k.example/pm" in [c.citation.source_url for c in hybrid]
+    records = _telemetry_records(tmp_path)
+    roots = [
+        record
+        for record in records
+        if record["event"] == "operation.started"
+        and record["operation"] == "pipeline.retrieval"
+        and record["parent_span_id"] is None
+    ]
+    assert len(roots) == 2
+    vector_trace, hybrid_trace = (record["trace_id"] for record in roots)
+    assert vector_trace != hybrid_trace
+    hybrid_stages = {
+        record["operation"]
+        for record in records
+        if record["event"] == "operation.started" and record["trace_id"] == hybrid_trace
+    }
+    assert {"pipeline.keyword_search", "pipeline.fusion"} <= hybrid_stages
+    vector_skips = {
+        record["attributes"]["stage"]: record["attributes"]["reason"]
+        for record in records
+        if record["event"] == "operation.skipped" and record["trace_id"] == vector_trace
+    }
+    assert vector_skips["pipeline.keyword_search"] == "not_applicable"
+    assert vector_skips["pipeline.fusion"] == "not_applicable"
+    assert "zx9 timeout" not in json.dumps(records)
 
 
 @pytest.mark.parametrize("replace_id", [False, True])

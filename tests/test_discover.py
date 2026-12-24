@@ -1,3 +1,4 @@
+import json
 import urllib.request
 from email.message import Message
 from io import BytesIO
@@ -95,8 +96,25 @@ def test_discovery_writes_separate_unreviewed_proposals(
     assert discover.main(["--limit", "1", "--output", str(output)]) == 0
     assert corpus.load_manifest(output) == [candidate]
     assert reviewed.read_text() == "reviewed corpus"
-    assert {path.name for path in tmp_path.iterdir()} == {"reviewed.json", "proposals.json"}
-    assert "unreviewed candidates" in capsys.readouterr().out
+    assert {path.name for path in tmp_path.iterdir()} == {
+        "reviewed.json",
+        "proposals.json",
+        "telemetry",
+    }
+    captured = capsys.readouterr()
+    assert "unreviewed candidates" in captured.out
+    assert captured.err.count("Trace ID: ") == 1
+    records = [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert any(
+        record["event"] == "operation.finished"
+        and record["operation"] == "discovery.persist"
+        and record["attributes"]["written_count"] == 1
+        for record in records
+    )
 
 
 @pytest.mark.parametrize("output_name", ["reviewed.json", "existing-proposals.json"])
@@ -120,7 +138,7 @@ def test_discovery_refuses_to_replace_existing_manifests(
 
 
 def test_discovery_logs_unreachable_and_reset_pages_and_continues(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     def fake_fetch(url: str) -> discover.FetchedSource:
         if url == discover.LIST_URL:
@@ -137,6 +155,128 @@ def test_discovery_logs_unreachable_and_reset_pages_and_continues(
     assert len(candidates) == 1
     assert candidates[0].company == "Beta"
     assert "skip https://acme.example/a: connection reset" in capsys.readouterr().err
+    records = [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert any(
+        record["event"] == "operation.skipped"
+        and record["attributes"]["reason"] == "fetch_failed"
+        and record["attributes"]["ordinal"] == 1
+        for record in records
+    )
+    root = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "discovery.run"
+    )
+    candidate_ordinals = [
+        record["attributes"]["ordinal"]
+        for record in records
+        if record["event"] == "operation.started"
+        and record["operation"] == "discovery.candidate"
+    ]
+    assert candidate_ordinals == [1, 2]
+    assert root["attributes"]["candidate_count"] == 1
+    assert root["attributes"]["skipped_count"] == 1
+    rendered = json.dumps(records)
+    for sentinel in ("https://acme.example/a", "connection reset", "incident "):
+        assert sentinel not in rendered
+
+
+def test_discovery_records_excluded_and_unusable_candidates_by_ordinal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    entries = [
+        discover.ListEntry("Excluded", "https://excluded.example/pm", "", "Incidents"),
+        discover.ListEntry("Short", "https://short.example/pm", "", "Incidents"),
+        discover.ListEntry("Good", "https://good.example/pm", "", "Incidents"),
+    ]
+    fetch_calls: list[str] = []
+
+    def fake_fetch(url: str) -> discover.FetchedSource:
+        fetch_calls.append(url)
+        if url == discover.LIST_URL:
+            return discover.FetchedSource("list sentinel", corpus.SourceFormat.MARKDOWN)
+        if url == entries[1].url:
+            return discover.FetchedSource(
+                "<article><h1>Short</h1><p>short body</p></article>",
+                corpus.SourceFormat.HTML,
+            )
+        return discover.FetchedSource(
+            "<article><h1>Good</h1><p>" + "long content " * 20 + "</p></article>",
+            corpus.SourceFormat.HTML,
+        )
+
+    monkeypatch.setattr(discover, "fetch", fake_fetch)
+    monkeypatch.setattr(discover, "parse_list", lambda _: entries)
+    monkeypatch.setattr(discover, "EXCLUDED_URLS", {entries[0].url})
+    monkeypatch.setattr(discover, "MIN_TEXT_CHARS", 100)
+
+    candidates = discover.discover(1)
+
+    assert len(candidates) == 1
+    assert candidates[0].source_url == entries[2].url
+    assert fetch_calls == [discover.LIST_URL, entries[1].url, entries[2].url]
+    records = [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    skips = {
+        (record["attributes"]["ordinal"], record["attributes"]["reason"])
+        for record in records
+        if record["event"] == "operation.skipped"
+    }
+    assert skips == {(1, "excluded_candidate"), (2, "source_unusable")}
+    assert "https://excluded.example/pm" not in json.dumps(records)
+    assert "https://short.example/pm" not in json.dumps(records)
+    assert "short body" not in json.dumps(records)
+
+
+@pytest.mark.parametrize("telemetry_mode", ["disabled", "unavailable"])
+def test_discovery_keeps_fetches_unchanged_when_telemetry_is_unavailable(
+    telemetry_mode: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    entry = discover.ListEntry("Acme", "https://acme.example/postmortem", "", "Incidents")
+    fetch_calls: list[str] = []
+
+    def fake_fetch(url: str) -> discover.FetchedSource:
+        fetch_calls.append(url)
+        if url == discover.LIST_URL:
+            return discover.FetchedSource("list", corpus.SourceFormat.MARKDOWN)
+        return discover.FetchedSource(
+            "<article><h1>Acme</h1><p>" + "source content " * 120 + "</p></article>",
+            corpus.SourceFormat.HTML,
+        )
+
+    monkeypatch.setattr(discover, "fetch", fake_fetch)
+    monkeypatch.setattr(discover, "parse_list", lambda _: [entry])
+    monkeypatch.setattr(discover, "select_diverse", lambda entries: entries)
+    if telemetry_mode == "disabled":
+        monkeypatch.setenv("INCIDENT_RAG_TELEMETRY_ENABLED", "false")
+        monkeypatch.setenv("INCIDENT_RAG_LOG_LEVEL", "invalid")
+        monkeypatch.setenv("INCIDENT_RAG_LOG_DIR", "")
+    else:
+        invalid_directory = tmp_path / "not-a-directory"
+        invalid_directory.write_text("sentinel", encoding="utf-8")
+        monkeypatch.setenv("INCIDENT_RAG_LOG_DIR", str(invalid_directory))
+
+    candidates = discover.discover(1)
+
+    assert len(candidates) == 1
+    assert fetch_calls == [discover.LIST_URL, entry.url]
+    captured = capsys.readouterr()
+    if telemetry_mode == "disabled":
+        assert captured.err == ""
+        assert not (tmp_path / "telemetry").exists()
+    else:
+        assert captured.err.count("warning: local telemetry recording unavailable") == 1
 
 
 def test_unexpected_discovery_errors_are_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -219,8 +359,53 @@ def test_empty_discovery_fails_without_writing_proposals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(discover, "discover", lambda limit: [])
+    reviewed = tmp_path / "reviewed.json"
+    reviewed.write_text("reviewed manifest", encoding="utf-8")
+    monkeypatch.setattr(discover, "MANIFEST_PATH", reviewed)
     output = tmp_path / "proposals.json"
     with pytest.raises(SystemExit) as error:
         discover.main(["--output", str(output)])
     assert error.value.code == 2
     assert not output.exists()
+    assert reviewed.read_text(encoding="utf-8") == "reviewed manifest"
+
+
+def test_fetch_failure_does_not_write_candidates_or_change_reviewed_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reviewed = tmp_path / "reviewed.json"
+    reviewed.write_text("reviewed manifest", encoding="utf-8")
+    monkeypatch.setattr(discover, "MANIFEST_PATH", reviewed)
+    monkeypatch.setattr(
+        discover,
+        "parse_list",
+        lambda _: [discover.ListEntry("Acme", "https://acme.example/pm", "", "Incidents")],
+    )
+
+    def fail_source_fetch(url: str) -> discover.FetchedSource:
+        if url == discover.LIST_URL:
+            return discover.FetchedSource("list", corpus.SourceFormat.MARKDOWN)
+        raise OSError("fetch-error-sentinel")
+
+    monkeypatch.setattr(discover, "fetch", fail_source_fetch)
+    output = tmp_path / "proposals.json"
+    with pytest.raises(SystemExit) as error:
+        discover.main(["--limit", "1", "--output", str(output)])
+
+    assert error.value.code == 2
+    assert not output.exists()
+    assert reviewed.read_text(encoding="utf-8") == "reviewed manifest"
+    assert capsys.readouterr().err.count("Trace ID: ") == 1
+    records = [
+        json.loads(line)
+        for path in (tmp_path / "telemetry").glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert any(
+        record["event"] == "operation.skipped"
+        and record["attributes"]["reason"] == "fetch_failed"
+        for record in records
+    )
+    assert "fetch-error-sentinel" not in json.dumps(records)

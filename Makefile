@@ -1,11 +1,12 @@
 QUESTION ?=
 ARGS ?=
+ID ?=
 
 # Load local settings (e.g. OPENAI_API_KEY) from .env when present.
 -include .env
 export
 
-.PHONY: discover-corpus verify-corpus ingest ask eval ui test hooks
+.PHONY: discover-corpus verify-corpus ingest ask eval ui trace traces test hooks
 
 discover-corpus:
 	uv run python -m incident_rag.discover
@@ -25,6 +26,12 @@ eval:
 
 ui:
 	uv run streamlit run src/incident_rag/ui.py
+
+trace:
+	uv run python -m incident_rag.trace_view $(ID)
+
+traces:
+	uv run python -m incident_rag.trace_view --list
 
 test:
 	uv run --group dev pytest

@@ -1,6 +1,6 @@
 # Incident RAG: Local operational logging and tracing
 
-**Status:** Approved by the user (2026-12-22) after design clarification; test seams confirmed. Implementation has not started.
+**Status:** Approved by the user (2026-12-22) after design clarification; test seams confirmed. Issues 01–07 are implemented; follow-up issue 08 adds a terminal trace reader.
 **Triage:** ready-for-agent
 **Scope:** Application-owned operational logging and tracing across existing workflows. This is a new feature, not a change to corpus eligibility, retrieval, generation, evaluation scoring or Access control.
 
@@ -122,13 +122,13 @@ Logging is enabled by default, stays on the machine, and excludes secrets and co
 ## Out of Scope
 
 - Implementation in this specification-writing task; this document defines later implementation.
-- Hosted telemetry, OpenTelemetry/OTLP export, collectors, dashboards, alerting, metrics servers or a trace-viewer UI.
+- Hosted telemetry, OpenTelemetry/OTLP export, collectors, dashboards, alerting, metrics servers or a trace-viewer UI. A read-only terminal reader over the local JSONL (`make trace`, `make traces`; issue 08) is in scope: it adds no record fields or dependencies.
 - Capturing payloads, optional "log everything" content switches or raw dependency/HTTP debug logging.
 - Tracing every helper, Chunk, SDK retry attempt, dependency internals or remote provider internals.
 - Durable, tamper-evident audit logging, compliance guarantees, authenticated identities or authorization for viewing logs.
 - Authentication, changes to Access control, PII handling of the source corpus, corpus eligibility changes or new retrieval strategies.
 - Changing generation/Judge providers, retry policy, pacing policy, evaluation scoring or existing result/progress schemas.
-- Adding trace IDs to answer stdout or persisted answer/evaluation schemas, a full UI diagnostics panel or a separate trace-query command. The agreed CLI stderr/UI trace-ID indicators and recording-unavailable status are in scope.
+- Adding trace IDs to answer stdout or persisted answer/evaluation schemas, a full UI diagnostics panel or a trace-query service or UI. The read-only terminal reader (`make trace`, `make traces`; issue 08, [ADR 0005](../../docs/adr/0005-terminal-trace-reader.md)) is the only query surface. The agreed CLI stderr/UI trace-ID indicators and recording-unavailable status are in scope.
 - A global cross-process storage quota, automatic age-based cleanup, persisted cross-run trace links, crash-proof delivery or a new background service.
 - Live telemetry reconfiguration, a background write queue, a nonblocking-I/O guarantee or a new performance benchmark/latency-overhead target.
 - Fixing unrelated existing error handling, historical documentation drift or independently emitted third-party diagnostics.

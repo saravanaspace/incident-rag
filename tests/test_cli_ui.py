@@ -3,11 +3,13 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import json
+from typing import Any
 
 import incident_rag.cli as cli
 import incident_rag.corpus as corpus
 import incident_rag.eval_results as eval_results
 import incident_rag.pipeline as pipeline
+import incident_rag.telemetry as telemetry
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -18,6 +20,14 @@ ANSWERED = pipeline.AnswerResult(
 )
 ABSTAINED = pipeline.AnswerResult(pipeline.ABSTENTION_MESSAGE, [], [CHUNK], True, 1.0, 1.0, 0.0, 0.0)
 NO_COST = pipeline.AnswerResult("Failover restored service [1].", [CITATION], [CHUNK], False, 2.0, 0.5, 1.5, None)
+
+
+def _telemetry_records(directory: Path) -> list[dict[str, Any]]:
+    return [
+        json.loads(line)
+        for path in directory.glob("*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
 
 
 def test_cli_prints_answer_and_numbered_citations(
@@ -128,7 +138,8 @@ def test_cli_reports_generic_access_denial_without_document_details(
     assert cli.main(["Cloudflare question", "--user", "bob"]) == 1
 
     error = capsys.readouterr().err
-    assert error.strip() == "error: Access denied."
+    assert error.splitlines()[-1] == "error: Access denied."
+    assert error.splitlines()[0].startswith("Trace ID: ")
     assert "Cloudflare" not in error
     assert "restricted.example" not in error
 
@@ -198,6 +209,28 @@ def test_ui_shows_answer_citations_chunks_and_answers_questions_independently(
     assert [e.label for e in app.expander] == ["Retrieved chunks"]
     assert "Fused rank score 0.8000" in app.caption[-1].value
     assert any("Latency: 2.00 s" in c.value and "Estimated cost: $0.000600" in c.value for c in app.caption)
+    roots = [
+        record
+        for record in _telemetry_records(tmp_path / "telemetry")
+        if record["event"] == "operation.started"
+        and record["operation"] == "ui.question"
+        and record["parent_span_id"] is None
+    ]
+    assert len(roots) == 1
+    first_trace_id = roots[0]["trace_id"]
+    assert any(f"Trace ID: {first_trace_id}" in c.value for c in app.caption)
+
+    app.run()
+    assert answer.call_count == 1
+    assert len(
+        [
+            record
+            for record in _telemetry_records(tmp_path / "telemetry")
+            if record["event"] == "operation.started"
+            and record["operation"] == "ui.question"
+            and record["parent_span_id"] is None
+        ]
+    ) == 1
 
     app.chat_input[0].set_value("Unrelated?").run()
     assert [call.args for call in answer.call_args_list] == [
@@ -210,6 +243,14 @@ def test_ui_shows_answer_citations_chunks_and_answers_questions_independently(
     assert [w.value for w in app.warning] == [pipeline.ABSTENTION_MESSAGE]
     assert len(app.expander) == 2
     assert any("Latency: 1.00 s" in c.value and "Estimated cost: $0.000000" in c.value for c in app.caption)
+    traces = {
+        record["trace_id"]
+        for record in _telemetry_records(tmp_path / "telemetry")
+        if record["event"] == "operation.started"
+        and record["operation"] == "ui.question"
+        and record["parent_span_id"] is None
+    }
+    assert len(traces) == 2 and first_trace_id in traces
 
 
 @pytest.mark.parametrize(("first_user", "next_user"), [("alice", "bob"), ("alice", None), (None, "alice")])
@@ -232,6 +273,7 @@ def test_ui_switching_users_clears_display_history_and_forwards_only_current_que
     assert not app.exception
     assert not app.chat_message
     assert not app.expander
+    assert not any(c.value.startswith("Trace ID:") for c in app.caption)
     assert "Failover restored service [1]." not in [m.value for m in app.markdown]
     answer.assert_called_once()
 
@@ -263,6 +305,130 @@ def test_ui_displays_generic_access_denial_without_document_details(
     assert "restricted.example" not in app.error[0].value
 
 
+def test_ui_persists_error_trace_association_across_reruns(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("INCIDENT_RAG_USER", raising=False)
+    answer = Mock(side_effect=pipeline.AccessDeniedError(pipeline.ACCESS_DENIED_MESSAGE))
+    monkeypatch.setattr(pipeline, "answer_question", answer)
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+    app.chat_input[0].set_value("Cloudflare question").run()
+
+    assert not app.exception
+    assert app.error[0].value == pipeline.ACCESS_DENIED_MESSAGE
+    trace_caption = next(c.value for c in app.caption if c.value.startswith("Trace ID:"))
+    trace_id = trace_caption.removeprefix("Trace ID:").strip()
+    assert trace_id
+
+    app.run()
+
+    assert answer.call_count == 1
+    assert app.error[0].value == pipeline.ACCESS_DENIED_MESSAGE
+    assert trace_caption in [c.value for c in app.caption]
+    roots = [
+        record
+        for record in _telemetry_records(tmp_path / "telemetry")
+        if record["event"] == "operation.started"
+        and record["operation"] == "ui.question"
+        and record["parent_span_id"] is None
+    ]
+    assert len(roots) == 1
+    assert roots[0]["trace_id"] == trace_id
+
+
+def test_ui_disabled_telemetry_shows_no_trace_id_or_recording_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("INCIDENT_RAG_TELEMETRY_ENABLED", "false")
+    monkeypatch.setenv("INCIDENT_RAG_LOG_LEVEL", "invalid-but-unused")
+    invalid_log_path = tmp_path / "not-a-directory"
+    invalid_log_path.write_text("not a directory")
+    monkeypatch.setenv("INCIDENT_RAG_LOG_DIR", str(invalid_log_path))
+    answer = Mock(return_value=ANSWERED)
+    monkeypatch.setattr(pipeline, "answer_question", answer)
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+
+    app.chat_input[0].set_value("How did it recover?").run()
+
+    assert not app.exception
+    answer.assert_called_once()
+    assert not any(c.value.startswith("Trace ID:") for c in app.caption)
+    assert not any("recording unavailable" in w.value.lower() for w in app.warning)
+    assert not (tmp_path / "telemetry").exists()
+
+
+def test_ui_invalid_telemetry_settings_prevent_question_side_effects(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("INCIDENT_RAG_LOG_LEVEL", "invalid")
+    answer = Mock(return_value=ANSWERED)
+    monkeypatch.setattr(pipeline, "answer_question", answer)
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+
+    app.chat_input[0].set_value("How did it recover?").run()
+
+    answer.assert_not_called()
+    assert any("Telemetry configuration is invalid." == e.value for e in app.error)
+    assert not any(c.value.startswith("Trace ID:") for c in app.caption)
+    assert not (tmp_path / "telemetry").exists()
+
+
+def test_ui_keeps_initial_sink_unavailability_visible_across_reruns(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    invalid_log_path = tmp_path / "not-a-directory"
+    invalid_log_path.write_text("not a directory")
+    monkeypatch.setenv("INCIDENT_RAG_LOG_DIR", str(invalid_log_path))
+    answer = Mock(return_value=ANSWERED)
+    monkeypatch.setattr(pipeline, "answer_question", answer)
+    app = _eval_app(monkeypatch, tmp_path / "missing.json")
+    first_warnings = capsys.readouterr().err.count(
+        "warning: local telemetry recording unavailable"
+    )
+
+    app.chat_input[0].set_value("How did it recover?").run()
+    assert any("Local telemetry recording is unavailable" in w.value for w in app.warning)
+    assert not any(c.value.startswith("Trace ID:") for c in app.caption)
+    app.run()
+    second_warnings = capsys.readouterr().err.count(
+        "warning: local telemetry recording unavailable"
+    )
+
+    assert first_warnings == 1
+    assert second_warnings == 0
+    assert answer.call_count == 1
+    assert any("recording was unavailable" in w.value.lower() for w in app.warning)
+
+
+def test_ui_marks_trace_incomplete_when_sink_fails_after_root_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    results = tmp_path / "results.json"
+    results.write_text(json.dumps({"status": "complete", "modes": {"vector": _body(True)}}))
+    answer = Mock(return_value=ANSWERED)
+    monkeypatch.setattr(pipeline, "answer_question", answer)
+    original_write = telemetry._JsonlHandler._write
+    write_count = 0
+
+    def fail_question_finish(handler: telemetry._JsonlHandler, record: bytes) -> None:
+        nonlocal write_count
+        write_count += 1
+        if write_count == 4:
+            raise OSError("sink failure sentinel")
+        original_write(handler, record)
+
+    monkeypatch.setattr(telemetry._JsonlHandler, "_write", fail_question_finish)
+    app = _eval_app(monkeypatch, results)
+    app.chat_input[0].set_value("How did it recover?").run()
+
+    trace_caption = next(c.value for c in app.caption if c.value.startswith("Trace ID:"))
+    assert any("may be incomplete" in w.value for w in app.warning)
+    app.run()
+    assert trace_caption in [c.value for c in app.caption]
+    assert any("may be incomplete" in w.value for w in app.warning)
+    assert answer.call_count == 1
+
+
 def _eval_app(monkeypatch: pytest.MonkeyPatch, path: Path) -> AppTest:
     monkeypatch.setattr(eval_results, "RESULTS_PATH", path)
     app = AppTest.from_file(str(Path(pipeline.__file__).with_name("ui.py")))
@@ -284,16 +450,36 @@ def test_ui_has_ask_and_eval_tabs_and_empty_state(
     assert not app.exception
     assert [t.label for t in app.tabs] == ["Ask", "Eval results"]
     assert "make eval" in app.info[0].value
+    assert any(
+        record["event"] == "operation.diagnostic"
+        and record["operation"] == "ui.eval_results_load"
+        and record["attributes"]["reason"] == "results_missing"
+        for record in _telemetry_records(tmp_path / "telemetry")
+    )
 
 
 def test_ui_eval_tab_reports_malformed_file_without_crashing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     bad = tmp_path / "r.json"
-    bad.write_text("{not json")
+    bad.write_text("unreadable-results-sentinel")
     app = _eval_app(monkeypatch, bad)
     assert not app.exception
     assert "could not be used" in app.error[0].value
+    records = _telemetry_records(tmp_path / "telemetry")
+    results_root = next(
+        record
+        for record in records
+        if record["event"] == "operation.finished"
+        and record["operation"] == "ui.eval_results_load"
+    )
+    assert results_root["outcome"] == "error"
+    assert any(
+        record["event"] == "operation.diagnostic"
+        and record["attributes"]["reason"] == "results_unreadable"
+        for record in records
+    )
+    assert "unreadable-results-sentinel" not in json.dumps(records)
 
 
 def test_ui_eval_tab_shows_both_modes_misses_partial_and_approximate_label(

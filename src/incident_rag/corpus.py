@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import urlparse
 
+from incident_rag import telemetry
 from incident_rag.paths import PROJECT_ROOT
 
 MANIFEST_PATH = PROJECT_ROOT / "corpus" / "manifest.json"
@@ -260,10 +262,55 @@ def save_manifest(candidates: Sequence[CandidateDocument], path: Path) -> None:
 
 def require_ingestion_enabled(path: Path = MANIFEST_PATH) -> tuple[CandidateDocument, ...]:
     """Return the approved documents, or raise unless 20 to 30 are approved."""
-    report = evaluate_corpus(load_manifest(path))
+    report = verify_corpus(path)
     if not report.ingestion_enabled:
         raise RuntimeError(format_report(report))
     return report.approved_documents
+
+
+def _telemetry_reason(problem: str) -> str:
+    fixed_reasons = {
+        "duplicate source_url": "duplicate_source",
+        "source_url is not canonical; put the archive URL in fetch_url": "noncanonical_source",
+        "discovery-list URL is not a license URL": "invalid_license_provenance",
+        "document is not English": "unsupported_language",
+        "missing or invalid retrieved_at": "invalid_timestamp",
+        "missing or invalid content_sha256": "invalid_content_hash",
+        "allowed_users must be a list of non-empty strings": "invalid_access_list",
+    }
+    if problem in fixed_reasons:
+        return fixed_reasons[problem]
+    if problem.endswith("is not an http(s) URL"):
+        return "invalid_url"
+    if problem in {"missing license", "missing license_url"}:
+        return "invalid_license"
+    return "invalid_metadata"
+
+
+@telemetry.traced("corpus.verification")
+def verify_corpus(path: Path = MANIFEST_PATH) -> CorpusReport:
+    with telemetry.operation("corpus.manifest_load"):
+        candidates = load_manifest(path)
+    with telemetry.operation("corpus.gate") as span:
+        report = evaluate_corpus(candidates)
+        span.set_attributes(
+            {
+                "candidate_count": len(candidates),
+                "source_count": report.approved_count,
+                "skipped_count": len(report.rejected),
+                "ingestion_enabled": report.ingestion_enabled,
+            }
+        )
+        reason_counts: dict[str, int] = {}
+        for _, problems in report.rejected:
+            for reason in {_telemetry_reason(problem) for problem in problems}:
+                reason_counts[reason] = reason_counts.get(reason, 0) + 1
+        for reason, count in sorted(reason_counts.items()):
+            telemetry.event(
+                "operation.diagnostic",
+                attributes={"reason": reason, "skipped_count": count},
+            )
+    return report
 
 
 def format_report(report: CorpusReport) -> str:
@@ -291,10 +338,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("manifest", nargs="?", type=Path, default=MANIFEST_PATH)
     args = parser.parse_args(argv)
     try:
-        report = evaluate_corpus(load_manifest(args.manifest))
-    except (OSError, ValueError) as error:
-        parser.error(str(error))
-    print(format_report(report))
+        telemetry.initialize()
+    except telemetry.TelemetryConfigurationError:
+        print("error: Telemetry configuration is invalid.", file=sys.stderr)
+        return 1
+    report: CorpusReport | None = None
+    error_message: str | None = None
+    with telemetry.operation("cli.corpus_verification", expose_id=True) as span:
+        try:
+            report = verify_corpus(args.manifest)
+        except (OSError, ValueError) as error:
+            span.set_outcome("error")
+            span.set_error(error)
+            error_message = str(error)
+        else:
+            print(format_report(report))
+    if error_message is not None:
+        parser.error(error_message)
+    if report is None:
+        return 1
     return 0 if report.ingestion_enabled else 1
 
 
