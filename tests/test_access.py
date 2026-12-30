@@ -413,3 +413,37 @@ def test_hybrid_keyword_statistics_depend_only_on_permitted_chunks(
     assert [chunk.citation.source_url for chunk in with_restricted] == urls
     assert [chunk.score for chunk in with_restricted] == pytest.approx([1 / 61 + 1 / 62] * 2)
     assert with_restricted == without_restricted
+
+
+@pytest.mark.parametrize("mode", pipeline.RETRIEVAL_MODES)
+def test_answer_cache_never_leaks_restricted_answers_to_other_users(
+    access_index: tuple[Path, Mock], mode: str
+) -> None:
+    _, client = access_index
+    question = "ZX9 timeout"
+
+    alice = pipeline.answer_question(question, mode, user="alice")
+    alice_again = pipeline.answer_question(question, mode, user="alice")
+    with pytest.raises(pipeline.AccessDeniedError):
+        pipeline.answer_question(question, mode, user="bob")
+    no_user = pipeline.answer_question(question, mode)
+
+    assert client.chat.completions.create.call_count == 1
+    assert RESTRICTED_TEXT in alice.answer and alice_again.cached
+    assert no_user.abstained and not no_user.cached
+
+
+def test_vector_and_hybrid_share_an_entry_only_when_evidence_is_identical(
+    access_index: tuple[Path, Mock],
+) -> None:
+    _, client = access_index
+    question = "ZX9 public recovery procedure"
+
+    vector = pipeline.answer_question(question, "vector", user="alice")
+    hybrid = pipeline.answer_question(question, "hybrid", user="alice")
+
+    same_evidence = [c.text for c in vector.retrieved_chunks] == [
+        c.text for c in hybrid.retrieved_chunks
+    ]
+    assert hybrid.cached is same_evidence
+    assert client.chat.completions.create.call_count == (1 if same_evidence else 2)

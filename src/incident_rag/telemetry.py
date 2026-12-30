@@ -54,6 +54,7 @@ _ATTRIBUTE_KEYS = {
     "added_count",
     "added_chunk_count",
     "answer_count",
+    "answer_cached",
     "answer_cost_usd",
     "answer_reuse_count",
     "answer_tokens",
@@ -111,6 +112,7 @@ _ATTRIBUTE_STRINGS: dict[str, set[str]] = {
         "budget_reached",
         "cache_hit",
         "cache_miss",
+        "cache_unavailable",
         "empty_results",
         "fetch_failed",
         "invalid_manifest",
@@ -139,6 +141,8 @@ _ATTRIBUTE_STRINGS: dict[str, set[str]] = {
     "retrieval_mode": {"vector", "hybrid"},
     "stage": {
         "pipeline.access_validation",
+        "pipeline.cache_lookup",
+        "pipeline.cache_write",
         "pipeline.denial_classification",
         "pipeline.embedding",
         "pipeline.fusion",
@@ -289,7 +293,7 @@ def _safe_attributes(attributes: dict[str, object] | None) -> dict[str, object]:
         if key not in _ATTRIBUTE_KEYS:
             continue
         if isinstance(value, bool):
-            if key == "user_present":
+            if key in {"user_present", "answer_cached"}:
                 safe[key] = value
             elif key == "diagnostic_frames_truncated":
                 safe[key] = value

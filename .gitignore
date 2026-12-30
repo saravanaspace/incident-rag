@@ -1,5 +1,6 @@
 # Local source cache and persistent vector index
 /data/cache/
+/data/answer-cache/
 /data/chroma/
 /data/corpus-candidates*.json
 /data/eval-latest.json

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from collections import Counter
 from dataclasses import replace
 from functools import partial
@@ -664,7 +665,12 @@ def test_telemetry_modes_do_not_change_retrieval_work(
 # --- answer-level eval ---------------------------------------------------
 
 
-def _answer(abstained: bool, tokens: int | None = 1000, cost: float | None = 0.001) -> Any:
+def _answer(
+    abstained: bool,
+    tokens: int | None = 1000,
+    cost: float | None = 0.001,
+    cached: bool = False,
+) -> Any:
     import incident_rag.pipeline as pipeline
 
     return pipeline.AnswerResult(
@@ -675,6 +681,7 @@ def _answer(abstained: bool, tokens: int | None = 1000, cost: float | None = 0.0
         latency_seconds=2.0,
         cost_usd=cost,
         total_tokens=tokens,
+        cached=cached,
     )
 
 
@@ -712,6 +719,7 @@ def _run(
     eval_path: Path | None = None,
     mode_calls: list[tuple[str, str]] | None = None,
     progress_path: Path | None = None,
+    cached_probe: Any = None,
 ) -> tuple[dict[str, Any], list[str], _Clock]:
     from incident_rag.pacing import Pacer
 
@@ -742,6 +750,7 @@ def _run(
         eval_path=eval_path,
         results_path=tmp_path / "latest.json",
         answer=answer,
+        cached_probe=cached_probe,
         user="alice",
         retrieve=partial(retrieve, user="alice"),
         judge=judge,
@@ -796,6 +805,91 @@ def test_answer_eval_stops_cleanly_at_the_daily_budget(tmp_path: Path, index: No
     assert "Rerun later" in results["answers"]["message"]
     assert [q["id"] for q in results["answers"]["not_run"]] == ["f3", "x1", "u1"]
     assert results["metrics"]["answerable"] == 4  # retrieval results still written
+
+
+def _cached() -> Any:
+    return _answer(False, tokens=0, cost=0.0, cached=True)
+
+
+def test_cached_answers_skip_pacing_and_budget_but_are_still_judged(
+    tmp_path: Path, index: None
+) -> None:
+    judged: list[str] = []
+
+    results, calls, _ = _run(
+        tmp_path,
+        {"near a": _cached(), "near c": _cached()},
+        budget=500,
+        judge_budget=1_000_000,
+        cached_probe=lambda question, chunks: True,
+        judge_calls=judged,
+    )
+
+    assert len(calls) == 5  # a 500-token budget would stop fresh answers after one
+    assert results["status"] == "complete"
+    assert results["answers"]["cached_count"] == 5
+    assert results["answers"]["metrics"]["tokens"] == 0
+    assert [r["cached"] for r in results["answers"]["questions"]] == [True] * 5
+    assert len(judged) == 5  # every non-abstained answer is judged
+    assert results["answer_cache_enabled"] is True
+
+
+def test_uncached_answers_are_still_paced_and_budgeted_next_to_cached_ones(
+    tmp_path: Path, index: None
+) -> None:
+    results, calls, _ = _run(
+        tmp_path,
+        {"near a": _cached()},
+        budget=1000,
+        cached_probe=lambda question, chunks: question == "near a",
+    )
+
+    assert results["answers"]["cached_count"] == 3
+    assert results["answers"]["stop_reason"] == "daily token budget reached"
+    assert [q["id"] for q in results["answers"]["not_run"]] == ["u1"]  # f2 spent the budget
+
+
+def test_disabled_cache_is_recorded_and_never_probed(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANSWER_CACHE", "off")
+    probe = Mock(return_value=True)
+
+    results, calls, _ = _run(tmp_path, {}, budget=2000, cached_probe=probe)
+
+    probe.assert_not_called()
+    assert len(calls) == 2  # budget still applies to every fresh call
+    assert results["answer_cache_enabled"] is False
+    assert results["answers"]["cached_count"] == 0
+    assert "Answer cache: disabled" in evalset.format_comparison_report(
+        {**results, "modes": results["modes"]}
+    )
+
+
+def test_cached_flag_survives_resume_and_the_fingerprint_ignores_the_cache(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    behaviour = {"near a": _cached(), "near c": _cached()}
+    first, _, _ = _run(tmp_path, behaviour, progress=True, cached_probe=lambda q, c: True)
+    monkeypatch.setenv("ANSWER_CACHE", "off")
+
+    second, calls, _ = _run(tmp_path, behaviour, progress=True)
+
+    assert calls == [] and second["resume"]["resumed"] is True
+    assert second["answers"]["cached_count"] == first["answers"]["cached_count"] == 5
+
+
+def test_no_cache_flag_disables_the_cache_for_one_run_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ANSWER_CACHE", raising=False)
+    with evalset._answer_cache_disabled(True):
+        assert os.environ["ANSWER_CACHE"] == "off"
+    assert "ANSWER_CACHE" not in os.environ
+    monkeypatch.setenv("ANSWER_CACHE", "on")
+    with evalset._answer_cache_disabled(True):
+        assert os.environ["ANSWER_CACHE"] == "off"
+    assert os.environ["ANSWER_CACHE"] == "on"
 
 
 def test_answer_eval_records_a_failed_call_and_continues(tmp_path: Path, index: None) -> None:
