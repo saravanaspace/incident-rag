@@ -1,4 +1,4 @@
-"""Propose diverse postmortems from Dan Luu's list for manual review.
+"""Propose usable postmortems from Dan Luu's list for manual review.
 
 Discovery records unknown reuse terms and the actual upstream format. It does
 not add entries to the reviewed manifest, cache source text, or replace it.
@@ -9,13 +9,14 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import unicodedata
 import urllib.request
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urldefrag, urlparse
 
 from bs4 import BeautifulSoup
 from markdownify import markdownify
@@ -34,13 +35,13 @@ from incident_rag.paths import DATA_DIR
 
 LIST_URL = "https://raw.githubusercontent.com/danluu/post-mortems/master/README.md"
 CANDIDATES_PATH = DATA_DIR / "corpus-candidates.json"
-MAX_PER_COMPANY = 2
 MIN_TEXT_CHARS = 1_500
 SKIPPED_CATEGORIES = {"Table of Contents", "Other lists of postmortems", "Analysis", "Contributors"}
 EXCLUDED_URLS = {
-    "https://status.circleci.com/incidents/8rklh3qqckp1",
     "https://en.wikipedia.org/wiki/Northeast_blackout_of_2003",
-    "https://status.cloud.google.com/incidents/fmEL9i2fArADKawkZAa2",
+    "https://en.wikipedia.org/wiki/Cluster_%28spacecraft%29?oldid=217305667",
+    "https://datatracker.ietf.org/doc/html/rfc789.html",
+    "https://blog.thousandeyes.com/steam-outage-monitor-data-center-connectivity/",
 }
 TITLE_OVERRIDES = {
     "https://web.archive.org/web/20211201033341/https://codeascraft.com/2012/01/23/solr-bittorrent-index-replication/": "Turbocharging Solr Index Replication with BitTorrent",
@@ -62,6 +63,7 @@ class ListEntry:
 class FetchedSource:
     text: str
     format: SourceFormat
+    language: str | None = None
 
 
 def parse_list(markdown: str) -> list[ListEntry]:
@@ -78,20 +80,15 @@ def parse_list(markdown: str) -> list[ListEntry]:
 
 
 def select_diverse(entries: Sequence[ListEntry]) -> list[ListEntry]:
-    """Order entries round-robin across categories, capping each company."""
+    """Order every entry round-robin across categories."""
     queues: dict[str, deque[ListEntry]] = {}
     for entry in entries:
         queues.setdefault(entry.category, deque()).append(entry)
-    per_company: dict[str, int] = {}
     ordered: list[ListEntry] = []
     while any(queues.values()):
         for queue in queues.values():
-            while queue:
-                entry = queue.popleft()
-                if per_company.get(entry.company, 0) < MAX_PER_COMPANY:
-                    per_company[entry.company] = per_company.get(entry.company, 0) + 1
-                    ordered.append(entry)
-                    break
+            if queue:
+                ordered.append(queue.popleft())
     return ordered
 
 
@@ -112,6 +109,23 @@ def html_to_markdown(html: str) -> tuple[str, str]:
     return title, re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+def is_english_source(source: FetchedSource, title: str) -> bool:
+    language = source.language
+    if source.format == SourceFormat.HTML:
+        soup = BeautifulSoup(source.text, "html.parser")
+        html_tag = soup.find("html")
+        page_language = html_tag.get("lang") if html_tag else None
+        if isinstance(page_language, str) and page_language.strip():
+            language = page_language
+    if language and language.split("-", maxsplit=1)[0].lower() != "en":
+        return False
+    letters = [character for character in title if character.isalpha()]
+    non_latin = sum(
+        not unicodedata.name(character, "").startswith("LATIN ") for character in letters
+    )
+    return not letters or non_latin <= len(letters) / 2
+
+
 def fetch(url: str) -> FetchedSource:
     request = urllib.request.Request(url, headers={"User-Agent": "incident-rag-corpus/0.1"})
     with urllib.request.urlopen(request, timeout=30) as response:
@@ -125,7 +139,10 @@ def fetch(url: str) -> FetchedSource:
         else:
             raise ValueError(f"unsupported source content type: {content_type}")
         charset = response.headers.get_content_charset() or "utf-8"
-        return FetchedSource(response.read().decode(charset), source_format)
+        language = response.headers.get("Content-Language")
+        if language:
+            language = language.split(",", maxsplit=1)[0].strip()
+        return FetchedSource(response.read().decode(charset), source_format, language or None)
 
 
 def build_candidate(
@@ -147,17 +164,18 @@ def build_candidate(
 
 
 @telemetry.traced("discovery.run")
-def discover(limit: int) -> list[CandidateDocument]:
-    if limit <= 0:
+def discover(limit: int | None = None) -> list[CandidateDocument]:
+    if limit is not None and limit <= 0:
         raise ValueError("discovery limit must be positive")
     candidates: list[CandidateDocument] = []
     skipped = fetched = 0
+    seen_source_urls: set[str] = set()
     with telemetry.operation("discovery.list_fetch"):
         listing = fetch(LIST_URL)
     with telemetry.operation("discovery.list_parse"):
         entries = select_diverse(parse_list(listing.text))
     for ordinal, entry in enumerate(entries, start=1):
-        if len(candidates) >= limit:
+        if limit is not None and len(candidates) >= limit:
             break
         if entry.url in EXCLUDED_URLS:
             telemetry.event(
@@ -201,6 +219,16 @@ def discover(limit: int) -> list[CandidateDocument]:
                     "",
                 )
             title = TITLE_OVERRIDES.get(entry.url, title)
+            if not is_english_source(source, title):
+                telemetry.event(
+                    "operation.skipped",
+                    operation_name="discovery.candidate",
+                    attributes={"ordinal": ordinal, "reason": "unsupported_language"},
+                )
+                candidate_span.set_outcome("partial")
+                skipped += 1
+                print(f"skip {entry.url}: source is not English", file=sys.stderr)
+                continue
             if not title or len(text) < MIN_TEXT_CHARS:
                 telemetry.event(
                     "operation.skipped",
@@ -211,7 +239,19 @@ def discover(limit: int) -> list[CandidateDocument]:
                 skipped += 1
                 print(f"skip {entry.url}: missing title or too little text", file=sys.stderr)
                 continue
-            candidates.append(build_candidate(entry, title, text, source.format))
+            candidate = build_candidate(entry, title, text, source.format)
+            source_identity = urldefrag(candidate.source_url).url
+            if source_identity in seen_source_urls:
+                telemetry.event(
+                    "operation.skipped",
+                    operation_name="discovery.candidate",
+                    attributes={"ordinal": ordinal, "reason": "duplicate_source"},
+                )
+                candidate_span.set_outcome("partial")
+                skipped += 1
+                continue
+            seen_source_urls.add(source_identity)
+            candidates.append(candidate)
     telemetry.set_current_attributes(
         {
             "candidate_count": len(candidates),
@@ -224,10 +264,15 @@ def discover(limit: int) -> list[CandidateDocument]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--limit", type=int, default=24)
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="maximum number of usable proposals (default: all)",
+    )
     parser.add_argument("--output", type=Path, default=CANDIDATES_PATH)
     args = parser.parse_args(argv)
-    if args.limit <= 0:
+    if args.limit is not None and args.limit <= 0:
         parser.error("--limit must be positive")
     if args.output.resolve() == MANIFEST_PATH.resolve():
         parser.error("discovery cannot write the reviewed manifest")

@@ -1,3 +1,4 @@
+import hashlib
 import json
 from collections import Counter
 from dataclasses import replace
@@ -150,10 +151,67 @@ def test_committed_eval_set_is_valid_against_the_manifest() -> None:
     )
 
     counts = Counter(q.category for q in questions)
-    assert 30 <= len(questions) <= 40
-    assert counts[evalset.Category.FACTUAL] >= 12
-    assert counts[evalset.Category.CROSS_DOCUMENT] >= 8
-    assert counts[evalset.Category.UNANSWERABLE] >= 8
+    assert len(questions) == 50
+    assert counts == {
+        evalset.Category.FACTUAL: 27,
+        evalset.Category.CROSS_DOCUMENT: 14,
+        evalset.Category.UNANSWERABLE: 9,
+    }
+
+
+def test_historical_eval_results_keep_the_original_question_set() -> None:
+    historical_path = Path(__file__).resolve().parents[1] / "eval" / "eval_set_original_26.json"
+    historical = evalset.load_eval_set(historical_path)
+    historical_hash = hashlib.sha256(historical_path.read_bytes()).hexdigest()
+
+    assert len(historical) == 35
+    for name in ("vector-baseline.json", "comparison-retrieval-only.json"):
+        record_path = historical_path.parent / "baselines" / name
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        assert record["eval_set"] == {"sha256": historical_hash, "size": 35}
+
+
+def test_expanded_eval_set_covers_new_manifest_sources() -> None:
+    sources = {document.source_url for document in load_manifest()}
+    questions = evalset.load_eval_set(known_sources=sources)
+    by_id = {question.id: question for question in questions}
+    new_factual_ids = {f"f{number}" for number in range(16, 28)}
+    reclassified_sources = {
+        "f16": "https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/",
+        "f17": "https://www.crowdstrike.com/falcon-content-update-remediation-and-guidance-hub/",
+        "f18": "https://www.fastly.com/blog/summary-of-june-8-outage",
+        "f19": "https://blog.github.com/2018-10-30-oct21-post-incident-analysis/",
+    }
+
+    assert new_factual_ids <= by_id.keys()
+    assert all(by_id[id_].category is evalset.Category.FACTUAL for id_ in new_factual_ids)
+    assert all(url in sources for url in reclassified_sources.values())
+    assert all(
+        by_id[id_].expected_sources == (url,)
+        for id_, url in reclassified_sources.items()
+    )
+    assert not ({"u01", "u02", "u03", "u04"} & by_id.keys())
+    assert {f"x{number}" for number in range(11, 15)} <= by_id.keys()
+
+
+def test_expanded_retrieval_record_measures_new_ingestions() -> None:
+    root = Path(__file__).resolve().parents[1]
+    eval_path = root / "eval" / "eval_set.json"
+    record_path = root / "eval" / "baselines" / "corpus-expanded-retrieval-only.json"
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    expected_hash = hashlib.sha256(eval_path.read_bytes()).hexdigest()
+
+    assert record["kind"] == "retrieval-only"
+    assert record["status"] == "complete"
+    assert record["eval_set"] == {"sha256": expected_hash, "size": 50}
+    assert record["index"]["chunks"] > 503
+    for mode in ("vector", "hybrid"):
+        results = record["modes"][mode]
+        questions = {row["id"]: row for row in results["questions"]}
+        assert all(questions[f"f{i}"]["hit"] for i in range(16, 28))
+        for id_ in ("x11", "x12", "x13", "x14"):
+            question = questions[id_]
+            assert set(question["expected_sources"]) <= set(question["retrieved_sources"])
 
 
 # --- retrieval-only eval -------------------------------------------------

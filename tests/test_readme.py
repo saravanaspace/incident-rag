@@ -22,6 +22,7 @@ MAX_IMAGE_BYTES = 150 * 1024
 RECORDS = {
     "baseline": ROOT / "eval" / "baselines" / "vector-baseline.json",
     "comparison": ROOT / "eval" / "baselines" / "comparison-retrieval-only.json",
+    "expanded": ROOT / "eval" / "baselines" / "corpus-expanded-retrieval-only.json",
 }
 
 # Spec order; each pattern is matched against a heading of level 1 or 2.
@@ -62,6 +63,17 @@ REQUIRED_FIGURES: set[tuple[str, str]] = {
         for path in (
             "overall.hit_rate",
             "overall.mrr",
+            "cross-document.hit_rate",
+            "cross-document.source_coverage",
+        )
+    },
+    *{
+        ("expanded", f"modes.{mode}.metrics.{path}")
+        for mode in ("vector", "hybrid")
+        for path in (
+            "overall.hit_rate",
+            "overall.mrr",
+            "factual.hit_rate",
             "cross-document.hit_rate",
             "cross-document.source_coverage",
         )

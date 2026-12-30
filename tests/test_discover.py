@@ -42,12 +42,13 @@ def test_parse_list_reads_entries_and_skips_non_postmortem_sections() -> None:
     ]
 
 
-def test_select_diverse_alternates_categories_and_caps_companies() -> None:
+def test_select_diverse_round_robins_without_dropping_company_entries() -> None:
     selected = discover.select_diverse(discover.parse_list(LISTING))
     assert [e.url for e in selected] == [
         "https://acme.example/a",
         "https://beta.example/a",
         "https://acme.example/b",
+        "https://acme.example/c",
     ]
 
 
@@ -61,6 +62,26 @@ def test_html_to_markdown_extracts_article_text() -> None:
     assert title == "Outage"
     assert "menu" not in text and "x()" not in text
     assert "A **bad** deploy." in text
+
+
+def test_discovery_accepts_english_and_skips_declared_or_obvious_other_languages() -> None:
+    english = discover.FetchedSource(
+        "<html lang='en-US'><article>Details</article></html>",
+        corpus.SourceFormat.HTML,
+    )
+    korean = discover.FetchedSource(
+        "<html lang='ko-KR'><article>세부 정보</article></html>",
+        corpus.SourceFormat.HTML,
+    )
+    french = discover.FetchedSource("<p>Détails</p>", corpus.SourceFormat.HTML, "fr")
+
+    assert discover.is_english_source(english, "English incident report")
+    assert not discover.is_english_source(korean, "Amazon service incident")
+    assert not discover.is_english_source(french, "Incident report")
+    assert not discover.is_english_source(
+        discover.FetchedSource("<p>세부 정보</p>", corpus.SourceFormat.HTML),
+        "서울 리전의 이슈 요약",
+    )
 
 
 def test_discovered_candidate_is_unreviewed_with_unknown_license() -> None:
@@ -293,6 +314,79 @@ def test_unexpected_discovery_errors_are_not_swallowed(monkeypatch: pytest.Monke
 def test_discovery_rejects_nonpositive_limit() -> None:
     with pytest.raises(ValueError, match="positive"):
         discover.discover(0)
+
+
+def test_discovery_without_limit_returns_all_distinct_sources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entries = [
+        discover.ListEntry("Acme", "https://acme.example/a", "", "Config Errors"),
+        discover.ListEntry("Acme", "https://acme.example/b", "", "Database"),
+        discover.ListEntry("Acme", "https://acme.example/a#section", "", "Database"),
+    ]
+
+    def fake_fetch(url: str) -> discover.FetchedSource:
+        if url == discover.LIST_URL:
+            return discover.FetchedSource("list", corpus.SourceFormat.MARKDOWN)
+        return discover.FetchedSource(
+            "<article><h1>Outage</h1><p>" + "incident " * 200 + "</p></article>",
+            corpus.SourceFormat.HTML,
+        )
+
+    monkeypatch.setattr(discover, "fetch", fake_fetch)
+    monkeypatch.setattr(discover, "parse_list", lambda _: entries)
+
+    candidates = discover.discover()
+
+    assert [candidate.source_url for candidate in candidates] == [
+        "https://acme.example/a",
+        "https://acme.example/b",
+    ]
+
+
+def test_discovery_skips_known_non_postmortem_sources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    excluded = [
+        "https://en.wikipedia.org/wiki/Northeast_blackout_of_2003",
+        "https://en.wikipedia.org/wiki/Cluster_%28spacecraft%29?oldid=217305667",
+        "https://datatracker.ietf.org/doc/html/rfc789.html",
+        "https://blog.thousandeyes.com/steam-outage-monitor-data-center-connectivity/",
+    ]
+    non_english = "https://foreign.example/postmortem"
+    good = "https://good.example/postmortem"
+    entries = [
+        discover.ListEntry("Excluded", url, "", "Config Errors") for url in excluded
+    ] + [
+        discover.ListEntry("Foreign", non_english, "", "Config Errors"),
+        discover.ListEntry("Good", good, "", "Database"),
+    ]
+    fetch_calls: list[str] = []
+
+    def fake_fetch(url: str) -> discover.FetchedSource:
+        fetch_calls.append(url)
+        if url == discover.LIST_URL:
+            return discover.FetchedSource("list", corpus.SourceFormat.MARKDOWN)
+        if url == non_english:
+            return discover.FetchedSource(
+                "<html lang='ko'><article><h1>Outage</h1><p>"
+                + "incident " * 200
+                + "</p></article></html>",
+                corpus.SourceFormat.HTML,
+            )
+        return discover.FetchedSource(
+            "<article><h1>Outage</h1><p>" + "incident " * 200 + "</p></article>",
+            corpus.SourceFormat.HTML,
+        )
+
+    monkeypatch.setattr(discover, "fetch", fake_fetch)
+    monkeypatch.setattr(discover, "parse_list", lambda _: entries)
+
+    candidates = discover.discover()
+
+    assert [candidate.source_url for candidate in candidates] == [good]
+    assert set(fetch_calls) == {discover.LIST_URL, non_english, good}
+    assert not set(excluded) & set(fetch_calls)
 
 
 class _Response(BytesIO):
