@@ -588,11 +588,11 @@ natural next steps (see [Project status](#project-status-and-further-reading)).
 
 ## Corpus and licensing
 
-[`corpus/manifest.json`](corpus/manifest.json) holds 184 reviewed English
-postmortems, the count reported by `make verify-corpus` (6 with a recorded
-license and 178 with unverified reuse terms). Six are Markdown postmortems from
+[`corpus/manifest.json`](corpus/manifest.json) holds 184 <!-- fig:corpus approved --> reviewed English
+postmortems, the count reported by `make verify-corpus` (6 <!-- fig:corpus licensed --> with a recorded
+license and 178 <!-- fig:corpus unverified --> with unverified reuse terms). 6 <!-- fig:corpus markdown --> are Markdown postmortems from
 [Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem)
-(Apache-2.0, recorded in the license fields); the other 178 are HTML pages discovered
+(Apache-2.0, recorded in the license fields); the other 178 <!-- fig:corpus html --> are HTML pages discovered
 through [Dan Luu's list](https://github.com/danluu/post-mortems), converted to
 Markdown.
 

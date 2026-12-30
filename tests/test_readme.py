@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import unquote
 
+from incident_rag import corpus
+
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 MAX_IMAGE_BYTES = 150 * 1024
@@ -46,6 +48,11 @@ DIAGRAM_TERMS: dict[str, str] = {
 
 # Figures every README must mark: (record alias, dotted path).
 REQUIRED_FIGURES: set[tuple[str, str]] = {
+    ("corpus", "approved"),
+    ("corpus", "licensed"),
+    ("corpus", "unverified"),
+    ("corpus", "markdown"),
+    ("corpus", "html"),
     ("baseline", "metrics.overall.hit_rate"),
     ("baseline", "metrics.overall.mrr"),
     ("baseline", "metrics.factual.hit_rate"),
@@ -341,7 +348,7 @@ def _figure_markers(text: str) -> tuple[list[Marker], list[str]]:
         spans.add(body.index("<!--", match.start("figure")))
     problems = [
         f"line {body.count(chr(10), 0, start.start()) + 1}: malformed figure marker "
-        "(expected `<figure> <!-- fig:<baseline|comparison> <dotted.path> -->`)"
+        "(expected `<figure> <!-- fig:<record-alias> <dotted.path> -->`)"
         for start in _MARKER_START.finditer(body)
         if start.start() not in spans
     ]
@@ -391,7 +398,20 @@ def _figure_problems(text: str, records: Mapping[str, Any]) -> list[str]:
 
 
 def _load_records() -> dict[str, Any]:
-    return {alias: json.loads(path.read_text(encoding="utf-8")) for alias, path in RECORDS.items()}
+    records = {alias: json.loads(path.read_text(encoding="utf-8")) for alias, path in RECORDS.items()}
+    report = corpus.evaluate_corpus(corpus.load_manifest())
+    records["corpus"] = {
+        "approved": report.approved_count,
+        "licensed": report.licensed_count,
+        "unverified": len(report.unlicensed),
+        "markdown": sum(
+            document.format == corpus.SourceFormat.MARKDOWN for document in report.approved_documents
+        ),
+        "html": sum(
+            document.format == corpus.SourceFormat.HTML for document in report.approved_documents
+        ),
+    }
+    return records
 
 
 def _readme() -> str:
@@ -456,7 +476,7 @@ def test_readme_images_have_alt_text_and_stay_small() -> None:
     assert not problems, "\n".join(problems)
 
 
-def test_readme_evaluation_figures_match_the_committed_records() -> None:
+def test_readme_figures_match_the_manifest_and_committed_records() -> None:
     problems = _figure_problems(_readme(), _load_records())
 
     assert not problems, "\n".join(problems)
@@ -674,7 +694,7 @@ def test_required_figures_must_be_marked_and_exist_in_the_committed_records() ->
     records = _load_records()
     assert {alias for alias, _ in REQUIRED_FIGURES} == set(records)
     for alias, path in REQUIRED_FIGURES:
-        assert isinstance(_resolve(records[alias], path), float), (alias, path)
+        assert isinstance(_resolve(records[alias], path), (int, float)), (alias, path)
 
     problems = _figure_problems("no markers at all", records)
 

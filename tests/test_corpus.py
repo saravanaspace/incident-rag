@@ -180,6 +180,19 @@ def test_committed_manifest_passes_the_gate() -> None:
     assert report.unlicensed
 
 
+def test_committed_manifest_omits_reviewed_non_postmortems() -> None:
+    from incident_rag.discover import canonical_source_url, is_excluded
+
+    rejected = [
+        url
+        for candidate in corpus.load_manifest()
+        for url in (candidate.source_url, candidate.fetch_url)
+        if url is not None and is_excluded(canonical_source_url(url))
+    ]
+
+    assert not rejected, f"Manifest includes reviewed non-postmortems: {rejected}"
+
+
 def test_committed_github_sources_are_fetched_from_raw_urls() -> None:
     for candidate in corpus.load_manifest():
         if candidate.source_url.startswith("https://github.com/Chia-Network/"):
