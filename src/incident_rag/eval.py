@@ -9,8 +9,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from functools import partial
 from enum import Enum
@@ -548,22 +547,34 @@ def run_answer_eval(
     pacer: pacing.Pacer | None = None,
     judge_pacer: pacing.Pacer | None = None,
     announce: Callable[[str], None] | None = None,
+    use_cache: bool = True,
 ) -> dict[str, Any]:
     """Run retrieval scoring, answer every question, then judge non-abstained answers, per mode.
 
     Completed stages are saved per question; a rerun with the same configuration fingerprint
     reuses them instead of repeating provider calls. When a later mode retrieves the same
     chunks in the same order as an earlier one, that answer and judgement are reused.
+    `use_cache=False` generates every answer fresh, like `ANSWER_CACHE=off`, for this call only.
     """
     user = _require_scoring_user(user)
     telemetry.set_current_attributes(
         {"question_count": len(questions), "mode_count": len(modes), "user_present": True}
     )
     retrieve = retrieve or partial(pipeline.retrieve, user=user)
-    answer = answer or (lambda text, mode: pipeline.answer_question(text, mode=mode, user=user))
+    if cached_probe is None:
+        # An injected answer function never reads the real cache, so it needs no probe.
+        cached_probe = (
+            partial(pipeline.answer_is_cached, use_cache=use_cache)
+            if answer is None
+            else (lambda question, chunks: False)
+        )
+    answer = answer or (
+        lambda text, mode: pipeline.answer_question(
+            text, mode=mode, user=user, use_cache=use_cache
+        )
+    )
     judge = judge or judge_mod.judge_answer
-    cache_enabled = answer_cache.enabled()
-    cached_probe = cached_probe or pipeline.answer_is_cached
+    cache_enabled = use_cache and answer_cache.enabled()
     configuration = _run_configuration(eval_path, modes, user)
     models = configuration["models"]
     if progress_path is None:
@@ -1025,8 +1036,7 @@ def format_comparison_report(results: dict[str, Any]) -> str:
     lines += _table(eval_results.question_rows(loaded))
     resume = results.get("resume")
     if results.get("answer_cache_enabled") is False:
-        lines.append("Answer cache: disabled for this run (answers restored from saved progress are not "
-            "regenerated; add --fresh to force every answer fresh).")
+        lines.append("Answer cache: disabled for this run.")
     else:
         cached_total = sum(
             body.get("answers", {}).get("cached_count", 0) for body in results["modes"].values()
@@ -1048,23 +1058,6 @@ def format_comparison_report(results: dict[str, Any]) -> str:
             "in every mode's cost and token totals."
         )
     return "\n".join(lines)
-
-
-@contextmanager
-def _answer_cache_disabled(disabled: bool) -> Iterator[None]:
-    """Turn the answer cache off for one run, restoring the caller's setting afterwards."""
-    if not disabled:
-        yield
-        return
-    previous = os.environ.get("ANSWER_CACHE")
-    os.environ["ANSWER_CACHE"] = "off"
-    try:
-        yield
-    finally:
-        if previous is None:
-            del os.environ["ANSWER_CACHE"]
-        else:
-            os.environ["ANSWER_CACHE"] = previous
 
 
 def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | None = None) -> int:
@@ -1142,17 +1135,17 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
                         user=retrieval_user,
                     )
                 else:
-                    with _answer_cache_disabled(args.no_cache):
-                        results = run_answer_eval(
-                            questions,
-                            eval_path=args.path,
-                            results_path=RESULTS_PATH,
-                            progress_path=PROGRESS_PATH,
-                            fresh=args.fresh,
-                            modes=modes,
-                            user=retrieval_user,
-                            announce=print,
-                        )
+                    results = run_answer_eval(
+                        questions,
+                        eval_path=args.path,
+                        results_path=RESULTS_PATH,
+                        progress_path=PROGRESS_PATH,
+                        fresh=args.fresh,
+                        modes=modes,
+                        user=retrieval_user,
+                        announce=print,
+                        use_cache=not args.no_cache,
+                    )
             except EvalSetError as error:
                 span.set_outcome("error")
                 span.set_error(error)

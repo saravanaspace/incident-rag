@@ -92,10 +92,10 @@ def store(key: str, model: str, answer: str, usage: Any) -> None:
     temporary: str | None = None
     try:
         CACHE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(dir=CACHE_DIR, suffix=".tmp")
+        os.chmod(CACHE_DIR, 0o700)  # mkdir's mode is ignored for an existing directory
+        descriptor, temporary = tempfile.mkstemp(dir=CACHE_DIR, suffix=".tmp")  # created 0600
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(entry, handle)
-        os.chmod(temporary, 0o600)
         os.replace(temporary, CACHE_DIR / f"{key}.json")
         temporary = None
     except (OSError, TypeError, ValueError) as error:

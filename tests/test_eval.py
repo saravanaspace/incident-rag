@@ -720,6 +720,7 @@ def _run(
     mode_calls: list[tuple[str, str]] | None = None,
     progress_path: Path | None = None,
     cached_probe: Any = None,
+    use_cache: bool = True,
 ) -> tuple[dict[str, Any], list[str], _Clock]:
     from incident_rag.pacing import Pacer
 
@@ -763,6 +764,7 @@ def _run(
         fresh=fresh,
         announce=announce,
         modes=modes,
+        use_cache=use_cache,
     )
     if len(modes) == 1:  # single-mode tests read the mode's sections at the top level
         results = {**results, **results["modes"][modes[0]]}
@@ -879,17 +881,17 @@ def test_cached_flag_survives_resume_and_the_fingerprint_ignores_the_cache(
     assert second["answers"]["cached_count"] == first["answers"]["cached_count"] == 5
 
 
-def test_no_cache_flag_disables_the_cache_for_one_run_only(
-    monkeypatch: pytest.MonkeyPatch,
+def test_use_cache_false_disables_the_cache_without_touching_the_environment(
+    tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("ANSWER_CACHE", raising=False)
-    with evalset._answer_cache_disabled(True):
-        assert os.environ["ANSWER_CACHE"] == "off"
+    probe = Mock(return_value=True)
+
+    results, _, _ = _run(tmp_path, {}, cached_probe=probe, use_cache=False)
+
+    probe.assert_not_called()
+    assert results["answer_cache_enabled"] is False
     assert "ANSWER_CACHE" not in os.environ
-    monkeypatch.setenv("ANSWER_CACHE", "on")
-    with evalset._answer_cache_disabled(True):
-        assert os.environ["ANSWER_CACHE"] == "off"
-    assert os.environ["ANSWER_CACHE"] == "on"
 
 
 def test_answer_eval_records_a_failed_call_and_continues(tmp_path: Path, index: None) -> None:
@@ -924,7 +926,9 @@ def test_plain_main_runs_the_answer_level_pass_and_exits_nonzero_when_incomplete
 ) -> None:
     import incident_rag.pipeline as pipeline
 
-    def answer(question: str, mode: str = "vector", user: str | None = None) -> Any:
+    def answer(
+        question: str, mode: str = "vector", user: str | None = None, use_cache: bool = True
+    ) -> Any:
         if question == "near c":
             raise RuntimeError("provider down")
         return _answer(False)
@@ -1560,7 +1564,9 @@ def test_telemetry_modes_do_not_change_answer_eval_work(
 def test_answer_cli_prints_one_trace_id_and_a_partial_root(
     tmp_path: Path, index: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def answer(question: str, mode: str = "vector", user: str | None = None) -> Any:
+    def answer(
+        question: str, mode: str = "vector", user: str | None = None, use_cache: bool = True
+    ) -> Any:
         if question == "near c":
             raise RuntimeError("provider down")
         return _answer(False)

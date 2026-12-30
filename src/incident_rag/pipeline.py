@@ -751,9 +751,11 @@ def _generation_request(
     return base_url, generation_model(), messages
 
 
-def answer_is_cached(question: str, chunks: list[RetrievedChunk]) -> bool:
+def answer_is_cached(
+    question: str, chunks: list[RetrievedChunk], use_cache: bool = True
+) -> bool:
     """Whether answering these chunks would be a cache hit; touches no telemetry or provider."""
-    if not answer_cache.enabled():
+    if not use_cache or not answer_cache.enabled():
         return False
     try:
         return answer_cache.load(answer_cache.request_key(*_generation_request(question, chunks))) is not None
@@ -777,27 +779,40 @@ def _cache_warning(stage: str) -> None:
     )
 
 
-def _cache_lookup(key: str) -> answer_cache.CachedGeneration | None:
-    """Look up a stored generation; any cache failure is a miss with one warning."""
+def _cache_lookup(key: str) -> tuple[answer_cache.CachedGeneration | None, bool]:
+    """Look up a stored generation; a cache failure is a miss with one warning.
+
+    Returns the stored generation and whether the lookup failed.
+    """
     with telemetry.operation("pipeline.cache_lookup"):
         try:
-            return answer_cache.load(key)
+            return answer_cache.load(key), False
         except answer_cache.CacheError:
             _cache_warning("pipeline.cache_lookup")
-            return None
+            return None, True
 
 
-def _cache_write(key: str, model: str, answer: str, usage: Any) -> None:
+def _cache_write(
+    key: str, model: str, answer: str, usage: Any, warn: bool = True
+) -> None:
+    """Store a generation; a write failure never changes the answer.
+
+    `warn` is False when the lookup already warned, so one answer yields one warning.
+    """
     with telemetry.operation("pipeline.cache_write"):
         try:
             answer_cache.store(key, model, answer, usage)
-        except answer_cache.CacheError:
-            _cache_warning("pipeline.cache_write")
+        except Exception:
+            if warn:
+                _cache_warning("pipeline.cache_write")
 
 
 @telemetry.traced("pipeline.answer")
 def answer_question(
-    question: str, mode: str | None = None, user: str | None = None
+    question: str,
+    mode: str | None = None,
+    user: str | None = None,
+    use_cache: bool = True,
 ) -> AnswerResult:
     """Answer independently using only evidence permitted for this user."""
     if not question.strip():
@@ -843,11 +858,12 @@ def answer_question(
         )
 
     base_url, model, messages = _generation_request(question, chunks)
-    cache_on = answer_cache.enabled()
+    cache_on = use_cache and answer_cache.enabled()
     key = answer_cache.request_key(base_url, model, messages) if cache_on else ""
     cached: answer_cache.CachedGeneration | None = None
+    lookup_failed = False
     if cache_on:
-        cached = _cache_lookup(key)
+        cached, lookup_failed = _cache_lookup(key)
     else:
         _skip_cache_stage("pipeline.cache_lookup")
     response: Any = None
@@ -907,7 +923,7 @@ def answer_question(
             attributes={"reason": "cache_hit" if cached is not None else "not_applicable"},
         )
     else:
-        _cache_write(key, model, answer, usage)
+        _cache_write(key, model, answer, usage, warn=not lookup_failed)
     telemetry.set_current_attributes({"answer_cached": cached is not None})
     telemetry.set_current_attributes(
         {"answer_cost_usd": cost_usd, "answer_tokens": total_tokens}
@@ -936,5 +952,6 @@ def answer_question(
         generation_seconds=finished - retrieved_at,
         cost_usd=cost_usd,
         total_tokens=total_tokens,
-        retrieval_mode=mode,    cached=cached is not None,
+        retrieval_mode=mode,
+        cached=cached is not None,
     )

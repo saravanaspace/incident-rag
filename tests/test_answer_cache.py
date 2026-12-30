@@ -274,7 +274,7 @@ def test_unwritable_cache_never_changes_the_answer(
         for r in _records(tmp_path)
         if r["event"] == "operation.diagnostic"
     ]
-    assert reasons == ["cache_unavailable"] * 4  # one lookup and one write warning per question
+    assert reasons == ["cache_unavailable"] * 2  # one warning per question, not per stage
     assert "blocked" not in capsys.readouterr().err
 
 
@@ -315,3 +315,23 @@ def test_hit_telemetry_shows_skipped_generation_and_zero_cost(
     assert QUESTION not in rendered and "alice" not in rendered
     assert ANSWER not in rendered
     assert not any(entry.stem in rendered for entry in _entries())
+
+
+def test_use_cache_false_makes_no_reads_or_writes(monkeypatch: MonkeyPatch) -> None:
+    client = _install(monkeypatch)
+
+    first = pipeline.answer_question(QUESTION, user="alice", use_cache=False)
+    second = pipeline.answer_question(QUESTION, user="alice", use_cache=False)
+
+    assert client.chat.completions.create.call_count == 2
+    assert not first.cached and not second.cached
+    assert _entries() == []
+
+
+def test_unexpected_write_error_never_changes_the_answer(monkeypatch: MonkeyPatch) -> None:
+    _install(monkeypatch)
+    monkeypatch.setattr(answer_cache, "store", Mock(side_effect=RuntimeError("boom")))
+
+    result = pipeline.answer_question(QUESTION, user="alice")
+
+    assert result.answer == ANSWER
