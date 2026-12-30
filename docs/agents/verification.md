@@ -55,6 +55,28 @@ Distinguish the outcomes: alice's evidence includes the restricted document; bob
 
 The full `make eval` is slow and may exceed one day's free-tier token budget; record honestly whether it completed (an incomplete run exits 2) rather than claiming it did. For UI screenshots, a headless Chromium driven by Playwright against `make ui` works (the server needs `.env`, so start it through `make`); the empty state needs `data/eval-latest.json` moved aside, then restored.
 
+### MCP listing smoke check
+
+Run this for an MCP server change. It needs no API key, Index or network listener:
+
+1. Connect a real stdio Agent host using the `make mcp` configuration in the
+   README. Keep provider keys in the checkout's gitignored `.env`, never in the
+   host configuration.
+2. Call `list_postmortems` as alice and bob, then with no User. Verify each
+   result contains only that User's permitted title, company and source URL;
+   the no-User result is empty. Try an unexpected `user` argument and confirm it
+   is rejected or has no effect on the process's configured User.
+3. Configure an unknown User and verify its one-time warning is on stderr.
+   Close the host connection and confirm the server exits successfully.
+4. Run `make -n mcp ARGS="--user alice"` and verify it expands to the expected
+   command and arguments. Confirm an ordinary launch does not echo the Make
+   recipe. Automated subprocess tests also cover clean protocol stdout and
+   startup rejection for malformed telemetry and Retrieval-mode settings.
+
+Record the worktree, branch, head, exact host and commands, and observed results.
+Label mocked protocol tests separately from a real-host smoke; an unavailable or
+unrun host check remains unverified.
+
 Save a screenshot under `docs/evidence/`, stop any server you started, and never commit `.env`, cached source text or the index.
 
 Run regression reruns and live smoke tests with `ANSWER_CACHE=off` so they observe fresh generation rather than a stored answer; `make clear-cache` empties the Answer cache.

@@ -22,7 +22,12 @@ from openai import OpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
 from incident_rag import answer_cache, telemetry
-from incident_rag.corpus import MANIFEST_PATH, evaluate_corpus, load_manifest
+from incident_rag.corpus import (
+    MANIFEST_PATH,
+    CandidateDocument,
+    evaluate_corpus,
+    load_manifest,
+)
 from incident_rag.paths import VECTOR_STORE_DIR
 
 TOP_K = 5
@@ -105,6 +110,13 @@ class AnswerResult:
     total_tokens: int | None = None  # Provider-reported usage; None when not reported.
     retrieval_mode: str = DEFAULT_RETRIEVAL_MODE
     cached: bool = False
+
+
+@dataclass(frozen=True)
+class PostmortemSummary:
+    title: str
+    company: str
+    source_url: str
 
 
 def format_metrics(result: AnswerResult) -> str:
@@ -497,7 +509,7 @@ def retrieval_mode() -> str:
     return mode
 
 
-def _source_urls_for_user(user: str | None) -> tuple[set[str], set[str]]:
+def _approved_manifest_documents() -> list[CandidateDocument]:
     try:
         report = evaluate_corpus(load_manifest(MANIFEST_PATH))
     except (OSError, ValueError):
@@ -509,11 +521,15 @@ def _source_urls_for_user(user: str | None) -> tuple[set[str], set[str]]:
             "Invalid allowed_users in the access manifest; retrieval denied."
         )
     rejected_urls = {candidate.source_url for candidate, _ in report.rejected}
-    documents = [
+    return [
         candidate
         for candidate in report.approved_documents
         if candidate.source_url not in rejected_urls
     ]
+
+
+def _source_urls_for_user(user: str | None) -> tuple[set[str], set[str]]:
+    documents = _approved_manifest_documents()
     active_user = user or None
     permitted = {
         candidate.source_url
@@ -526,6 +542,28 @@ def _source_urls_for_user(user: str | None) -> tuple[set[str], set[str]]:
         else set()
     )
     return permitted, denied
+
+
+@telemetry.traced("pipeline.list_postmortems")
+def list_permitted_postmortems(user: str | None = None) -> list[PostmortemSummary]:
+    """Return permitted Postmortem metadata, reading and validating the Manifest per call."""
+    telemetry.set_current_attributes({"user_present": bool(user)})
+    documents = _approved_manifest_documents()
+    permitted = [
+        candidate
+        for candidate in documents
+        if user is not None and user in candidate.allowed_users
+    ]
+    if user and not permitted:
+        raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
+    return [
+        PostmortemSummary(
+            title=candidate.title,
+            company=candidate.company,
+            source_url=candidate.source_url,
+        )
+        for candidate in permitted
+    ]
 
 
 def permitted_source_urls(user: str | None) -> set[str]:

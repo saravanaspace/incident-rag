@@ -1,3 +1,5 @@
+import json
+import os
 import re
 import subprocess
 import sys
@@ -125,7 +127,11 @@ def test_map_check_catches_dropped_cells_missing_context_and_unlinked_issues(tmp
 
 def _dry_run(*arguments: str) -> str:
     return subprocess.run(
-        ["make", "-n", *arguments], cwd=ROOT, check=True, capture_output=True, text=True
+        ["make", "--no-print-directory", "-n", *arguments],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout
 
 
@@ -133,6 +139,43 @@ def test_make_forwards_args_to_ask_and_eval() -> None:
     ask = _dry_run("ask", "QUESTION=why", "ARGS=--retrieval-mode hybrid")
     assert 'incident_rag.cli "why" --retrieval-mode hybrid' in ask
     assert "incident_rag.eval --retrieval-only" in _dry_run("eval", "ARGS=--retrieval-only")
+
+
+def test_make_runs_mcp_silently_and_forwards_args(tmp_path: Path) -> None:
+    assert _dry_run("mcp", "ARGS=--user alice") == (
+        "uv run python -m incident_rag.mcp_server --user alice\n"
+    )
+    args_file = tmp_path / "uv-args.json"
+    fake_uv = tmp_path / "uv"
+    fake_uv.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        f"from pathlib import Path\nPath({str(args_file)!r}).write_text("
+        "json.dumps(sys.argv[1:]), encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    fake_uv.chmod(0o755)
+    environment = os.environ.copy()
+    environment["PATH"] = f"{tmp_path}:{environment['PATH']}"
+    environment.pop("MAKELEVEL", None)
+    environment.pop("MAKEFLAGS", None)
+    command = subprocess.run(
+        ["make", "mcp", "ARGS=--user alice"],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+    )
+    assert command.returncode == 0
+    assert command.stdout == ""
+    assert json.loads(args_file.read_text(encoding="utf-8")) == [
+        "run",
+        "python",
+        "-m",
+        "incident_rag.mcp_server",
+        "--user",
+        "alice",
+    ]
 
 
 def _git(repo: Path, *arguments: str) -> str:

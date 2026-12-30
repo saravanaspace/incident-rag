@@ -13,6 +13,7 @@ dependencies = [
     "chromadb>=0.5",
     "fastembed>=0.9.1",
     "markdownify>=1.2.4",
+    "mcp>=2,<3",
     "openai>=1.0",
     "streamlit>=1.40",
 ]

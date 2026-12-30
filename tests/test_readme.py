@@ -42,6 +42,7 @@ DIAGRAM_TERMS: dict[str, str] = {
     "CLI": r"\bcli\b",
     "UI": r"\bui\b",
     "eval": r"\beval",
+    "MCP server": r"\bmcp(?:\s|<br\s*/?>)+server\b",
     "index": r"\bindex",
     "generation provider": r"\bgeneration(?:\s|<br\s*/?>)+provider\b",
 }
@@ -609,7 +610,7 @@ def test_env_name_checks_use_exact_quoted_names_and_whole_words() -> None:
 
 
 def test_diagram_check_needs_one_mermaid_block_naming_every_component() -> None:
-    nodes = "CLI --> P[Shared<br/>pipeline]\nUI --> P\nEval --> P\nP --> I[(Index)]\nP --> G[Generation provider]"
+    nodes = "CLI --> P[Shared<br/>pipeline]\nUI --> P\nEval --> P\nMCP --> P[MCP server]\nP --> I[(Index)]\nP --> G[Generation provider]"
     assert _diagram_problems(f"```mermaid\nflowchart LR\n{nodes}\n```") == []
     assert _diagram_problems(f"~~~mermaid\nflowchart LR\n{nodes}\n~~~") == []
 

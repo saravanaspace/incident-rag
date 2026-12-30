@@ -10,7 +10,7 @@ export BRANCH BASE WORKTREE
 -include .env
 export
 
-.PHONY: discover-corpus verify-corpus ingest ask eval ui trace traces clear-cache test hooks start-worktree
+.PHONY: discover-corpus verify-corpus ingest ask eval ui mcp trace traces clear-cache test hooks start-worktree
 
 start-worktree:
 	@test -n "$$BRANCH" -a -n "$$BASE" || (echo 'Usage: make start-worktree BRANCH=<new-branch> BASE=<ref> [WORKTREE=<path>]' >&2; exit 2)
@@ -35,6 +35,9 @@ eval:
 
 ui:
 	uv run streamlit run src/incident_rag/ui.py
+
+mcp:
+	@uv run python -m incident_rag.mcp_server $(ARGS)
 
 trace:
 	uv run python -m incident_rag.trace_view $(ID)
