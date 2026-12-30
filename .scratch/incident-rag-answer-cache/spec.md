@@ -96,6 +96,14 @@ The cache is on by default, stays on the machine under the gitignored data direc
 - **Prior art:** pipeline tests that count fake-client calls and check telemetry without payloads; Access-control tests for permitted, restricted and no-User cases in both Retrieval modes; eval tests for resume, cross-mode reuse that is not charged again, and budget pacing; telemetry storage tests for owner-only permissions and injected write failures.
 - **Manual evidence:** with a live key, ask the same question twice with `make ask`. The second answer must show the cached marker, $0 and a much lower latency, and `make trace ID=<id>` must show the `cache_hit` skip. Then repeat the Access-control smoke check as alice, bob and no User to confirm that outcomes are unchanged. Record whether the provider was live or mocked.
 
+### Clarifications (user, 2026-12-30)
+
+- A cache hit reports $0 incurred cost; it does not report a "saved" amount.
+- The cache is on by default.
+- Telemetry stays in issue 02. Until issue 02 lands, a cache hit's trace will simply lack a generation stage, with no skip reason. This is accepted as a temporary gap.
+- Regression reruns ("LLM answers vary") and live smoke tests run with `ANSWER_CACHE=off`, so that they observe fresh generation. The verification guide documents this.
+- On a hit, retrieval still runs. A one-shot `make ask` therefore keeps its embedding-model and Index cold-start time, so the main gains are cost and warm-UI latency. This is accepted.
+
 ## Out of Scope
 
 - Semantic, embedding-similarity or normalised-question caching.

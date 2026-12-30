@@ -11,4 +11,4 @@
 - [ ] `ANSWER_CACHE` set to `off`, `0` or `false` (case-insensitive) disables reads and writes. Every question then calls the provider, and lookup and write are recorded as skipped with `not_applicable`. Any other value or unset means on. The setting is read per question.
 - [ ] A corrupt entry, unknown format version, unreadable directory or failed write is treated as a miss or a skipped write. Generation proceeds and emits one sanitized warning; the answer outcome and exit code are unchanged. A corrupt entry is replaced by the next successful generation.
 - [ ] `make clear-cache` removes only the Answer cache directory. The source-text cache, Index, telemetry and eval progress are untouched; a project-level test checks this.
-- [ ] The README configuration section documents `ANSWER_CACHE` and `make clear-cache`, the verification guide adds the repeat-question trace check, and `make test` passes.
+- [ ] The README configuration section documents `ANSWER_CACHE` and `make clear-cache`. The verification guide adds the repeat-question trace check and states that regression reruns and live smoke tests use `ANSWER_CACHE=off`. `make test` passes.

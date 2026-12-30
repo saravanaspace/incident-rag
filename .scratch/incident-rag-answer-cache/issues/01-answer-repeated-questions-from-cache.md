@@ -4,6 +4,8 @@
 
 **Blocked by:** None (can start immediately).
 
+**Note:** Telemetry for cache hits is deferred to issue 02 (user decision, 2026-12-30). Until then, a hit's trace has no generation stage. Existing telemetry tests must still pass.
+
 **Status:** ready-for-agent
 
 - [ ] Asking the same question twice through the shared pipeline makes exactly one fake-provider call. The second result has `cached` true, `cost_usd` 0.0 and `total_tokens` 0, and its answer, citations, retrieved chunks and `abstained` match the first.
