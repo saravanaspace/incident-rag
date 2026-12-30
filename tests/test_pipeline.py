@@ -988,6 +988,47 @@ def test_hybrid_finds_an_exact_keyword_the_vector_ranking_misses(
     assert "zx9 timeout" not in json.dumps(records)
 
 
+def test_hybrid_finds_a_source_by_company_metadata(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "VECTOR_STORE_DIR", tmp_path / "chroma")
+    monkeypatch.setattr(pipeline, "_BM25_CACHE", {})
+    monkeypatch.setattr(pipeline, "CANDIDATE_POOL", 6)
+    monkeypatch.setattr(pipeline, "embed", lambda texts: [[1.0, 0.0] for _ in texts])
+    collection = pipeline.open_collection(create=True)
+    documents = [
+        ("a", "Which postmortem mentions about this service?", [1.0, 0.0]),
+        ("b", "Which postmortem mentions about this service?", [1.0, 0.0]),
+        ("c", "Which postmortem mentions about this service?", [1.0, 0.0]),
+        ("d", "Which postmortem mentions about this service?", [1.0, 0.0]),
+        ("e", "Which postmortem mentions about this service?", [1.0, 0.0]),
+        ("k", "operational incident " * 500, [0.0, 1.0]),
+    ]
+    collection.add(
+        ids=[name for name, _, _ in documents],
+        documents=[text for _, text, _ in documents],
+        embeddings=cast(Any, [vector for _, _, vector in documents]),
+        metadatas=[
+            {
+                "title": "Bulletin" if name == "k" else f"Incident {name}",
+                "company": "Zerodha" if name == "k" else f"Company {name}",
+                "source_url": f"https://{name}.example/pm",
+            }
+            for name, _, _ in documents
+        ],
+    )
+
+    question = "which postmortem mentions about zerodha"
+    vector = pipeline.retrieve(question, "vector", user="alice")
+    hybrid = pipeline.retrieve(question, "hybrid", user="alice")
+
+    source_url = "https://k.example/pm"
+    assert source_url not in [chunk.citation.source_url for chunk in vector]
+    assert source_url in [chunk.citation.source_url for chunk in hybrid]
+    matched = next(chunk for chunk in hybrid if chunk.citation.source_url == source_url)
+    assert matched.citation.company == "Zerodha"
+
+
 @pytest.mark.parametrize("replace_id", [False, True])
 def test_hybrid_refreshes_changed_chunks_without_a_count_change(
     tmp_path: Path, monkeypatch: MonkeyPatch, replace_id: bool

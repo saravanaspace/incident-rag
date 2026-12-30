@@ -244,16 +244,17 @@ Cached source text and the vector index are local only and are never committed
 
 - `vector`: the five closest chunks by cosine similarity. A chunk's
   score is that similarity (higher is closer).
-- `hybrid` (default): BM25 over the stored chunk text (lowercase word splitting, built in
-  memory on first use and reused while chunk IDs, text and metadata are unchanged;
-  refreshed from the stored snapshot after index changes, even at the same chunk count;
-  no re-ingestion, no new store)
-  and the vector query each return their top 20 chunks, which are merged by
-  reciprocal rank fusion (`1 / (60 + rank)` summed over both rankings); the top
-  five are returned. It helps keyword-heavy questions (error codes, product names).
+- `hybrid` (default): BM25 over chunk text and title/company metadata, plus the
+  vector query, each return up to 20 chunks. Matching source metadata is ranked
+  ahead of body-only keyword matches; the two rankings are merged by reciprocal
+  rank fusion (`1 / (60 + rank)` summed across rankings), and the top five are
+  returned. The in-memory indexes are reused while chunk IDs, text and metadata
+  are unchanged and refreshed after index changes; no re-ingestion or new store
+  is needed. It helps keyword-heavy questions, including searches by company or
+  postmortem title.
 
 **Hybrid scores are fused rank scores, not cosine similarities.** They are small
-(at most about 0.033, for a chunk ranked first by both rankings) and only order
+(at most about 0.033, for a chunk ranked first in both rankings) and only order
 the chunks of one question; do not compare them with `vector` scores or across
 questions. The UI labels them "Fused rank score". In both modes citation numbers
 follow first retrieval and are shared by the prompt, CLI and UI.
@@ -537,6 +538,20 @@ remains.
   incorrect. Remains: there is no relevance cutoff or calibrated threshold.
   Evidence: [vector baseline ticket](.scratch/incident-rag-phase2/issues/07-run-and-commit-vector-only-baseline.md)
   and [record](eval/baselines/vector-baseline.json).
+
+### Company/title queries missed metadata-only matches
+
+- **Issue:** The index stored company and title as chunk metadata, but hybrid
+  keyword retrieval searched only chunk text. A query using a company/title
+  absent from the postmortem body could miss the source and abstain. Separately,
+  no-user mode intentionally returns no evidence, so check the active user too.
+- **Improvement:** Hybrid keyword retrieval now considers title/company metadata
+  before body-only keyword matches, while still filtering to the active user's
+  permitted sources. No re-ingestion is needed.
+- **Lesson learned:** Storing metadata is not enough; retrieval must search the
+  fields users ask about. Test exact metadata-only queries through the shared
+  pipeline and distinguish access-policy abstentions from retrieval misses.
+- **Evidence:** [investigation and regression test](.scratch/incident-rag-metadata-retrieval/issues/01-search-source-metadata.md).
 
 ## Tradeoffs
 
