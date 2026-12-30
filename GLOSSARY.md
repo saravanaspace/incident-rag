@@ -50,9 +50,9 @@ among the distinct retrieved sources), counting 0 for a miss.
 (the default, [ADR 0003](docs/adr/0003-hybrid-default-retrieval-mode.md)). The only swappable retrieval setting; chunking, chunk size,
 overlap and top-k are fixed.
 
-**Hybrid search** — Retrieval that merges a BM25 keyword ranking and the vector
-ranking by reciprocal rank fusion. Its chunk score is a fused rank score, not a
-cosine similarity.
+**Hybrid search** — Retrieval that merges a BM25 ranking over chunk text and
+source title/company metadata with the vector ranking by reciprocal rank
+fusion. Its chunk score is a fused rank score, not a cosine similarity.
 
 **Baseline** — The committed vector-only eval record
 (`eval/baselines/vector-baseline.json`, 35 questions) that hybrid search is compared

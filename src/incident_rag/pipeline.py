@@ -253,6 +253,9 @@ class _KeywordIndex:
     term_counts: dict[str, Counter[str]]
     document_frequency: Counter[str]
     average_length: float
+    metadata_term_counts: dict[str, Counter[str]]
+    metadata_document_frequency: Counter[str]
+    metadata_average_length: float
 
     def for_sources(self, source_urls: set[str]) -> _KeywordIndex:
         """Recompute corpus statistics before scoring, never filter a global ranking."""
@@ -262,27 +265,40 @@ class _KeywordIndex:
             if candidate.metadata.get("source_url") in source_urls
         }
         term_counts = {id_: self.term_counts[id_] for id_ in candidates}
-        document_frequency: Counter[str] = Counter()
-        for counts in term_counts.values():
-            document_frequency.update(counts.keys())
-        lengths = [sum(counts.values()) for counts in term_counts.values()]
+        metadata_term_counts = {id_: self.metadata_term_counts[id_] for id_ in candidates}
+        document_frequency, average_length = _keyword_statistics(term_counts)
+        metadata_document_frequency, metadata_average_length = _keyword_statistics(
+            metadata_term_counts
+        )
         return _KeywordIndex(
-            candidates, term_counts, document_frequency,
-            sum(lengths) / len(lengths) if lengths else 1.0,
+            candidates,
+            term_counts,
+            document_frequency,
+            average_length,
+            metadata_term_counts,
+            metadata_document_frequency,
+            metadata_average_length,
         )
 
-    def top(self, query: str, n: int) -> list[_Candidate]:
+    def _top(
+        self,
+        query: str,
+        n: int,
+        term_counts: dict[str, Counter[str]],
+        document_frequency: Counter[str],
+        average_length: float,
+    ) -> list[_Candidate]:
         terms = set(_tokenize(query))
-        total = len(self.term_counts)
+        total = len(term_counts)
         scored: list[tuple[float, str]] = []
-        for id_, counts in self.term_counts.items():
+        for id_, counts in term_counts.items():
             length = sum(counts.values())
             score = 0.0
             for term in sorted(terms & counts.keys()):  # fixed order keeps float sums reproducible
-                frequency = self.document_frequency[term]
+                frequency = document_frequency[term]
                 idf = math.log(1 + (total - frequency + 0.5) / (frequency + 0.5))
                 tf = counts[term]
-                norm = tf + BM25_K1 * (1 - BM25_B + BM25_B * length / self.average_length)
+                norm = tf + BM25_K1 * (1 - BM25_B + BM25_B * length / average_length)
                 score += idf * tf * (BM25_K1 + 1) / norm
             if score > 0:
                 scored.append((score, id_))
@@ -291,6 +307,39 @@ class _KeywordIndex:
             _Candidate(id_, self.candidates[id_].document, self.candidates[id_].metadata, score)
             for score, id_ in scored[:n]
         ]
+
+    def top(self, query: str, n: int) -> list[_Candidate]:
+        """Prioritize source-metadata matches, then fill from chunk text."""
+        metadata_candidates = self.metadata_top(query, n)
+        metadata_ids = {candidate.id for candidate in metadata_candidates}
+        text_candidates = self._top(
+            query, n, self.term_counts, self.document_frequency, self.average_length
+        )
+        return [
+            *metadata_candidates,
+            *(candidate for candidate in text_candidates if candidate.id not in metadata_ids),
+        ][:n]
+
+    def metadata_top(self, query: str, n: int) -> list[_Candidate]:
+        # Ignore single-character query terms, which are usually noisy metadata matches.
+        terms = [term for term in _tokenize(query) if len(term) > 1]
+        return self._top(
+            " ".join(terms),
+            n,
+            self.metadata_term_counts,
+            self.metadata_document_frequency,
+            self.metadata_average_length,
+        )
+
+
+def _keyword_statistics(
+    term_counts: dict[str, Counter[str]],
+) -> tuple[Counter[str], float]:
+    document_frequency: Counter[str] = Counter()
+    for counts in term_counts.values():
+        document_frequency.update(counts.keys())
+    lengths = [sum(counts.values()) for counts in term_counts.values()]
+    return document_frequency, sum(lengths) / len(lengths) if lengths else 1.0
 
 
 _BM25_CACHE: dict[str, _KeywordIndex] = {}
@@ -309,13 +358,35 @@ def _keyword_index(collection: Collection) -> _KeywordIndex:
     cached = _BM25_CACHE.get(key)
     if cached is not None and cached.candidates == candidates:
         return cached
-    term_counts = {id_: Counter(_tokenize(c.document)) for id_, c in candidates.items()}
-    document_frequency: Counter[str] = Counter()
-    for counts in term_counts.values():
-        document_frequency.update(counts.keys())
-    lengths = [sum(counts.values()) for counts in term_counts.values()]
+    metadata_term_counts = {
+        id_: Counter(
+            _tokenize(
+                " ".join(
+                    (
+                        _required_metadata(c.metadata, "title"),
+                        _required_metadata(c.metadata, "company"),
+                    )
+                )
+            )
+        )
+        for id_, c in candidates.items()
+    }
+    term_counts = {
+        id_: Counter(_tokenize(c.document))
+        for id_, c in candidates.items()
+    }
+    document_frequency, average_length = _keyword_statistics(term_counts)
+    metadata_document_frequency, metadata_average_length = _keyword_statistics(
+        metadata_term_counts
+    )
     index = _KeywordIndex(
-        candidates, term_counts, document_frequency, sum(lengths) / len(lengths) if lengths else 1.0
+        candidates,
+        term_counts,
+        document_frequency,
+        average_length,
+        metadata_term_counts,
+        metadata_document_frequency,
+        metadata_average_length,
     )
     _BM25_CACHE.clear()
     _BM25_CACHE[key] = index
@@ -638,9 +709,8 @@ def retrieve(
         "pipeline.keyword_search", mode, denied_source_urls
     ):
         with telemetry.operation("pipeline.keyword_search") as keyword_span:
-            keyword_candidates = _keyword_index(collection).for_sources(source_urls).top(
-                question, pool
-            )
+            keyword_index = _keyword_index(collection).for_sources(source_urls)
+            keyword_candidates = keyword_index.top(question, pool)
             keyword_span.set_attributes({"candidate_count": len(keyword_candidates)})
     with _record_retrieval_skips_on_failure(
         "pipeline.fusion", mode, denied_source_urls
