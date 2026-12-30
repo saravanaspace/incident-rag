@@ -4,91 +4,217 @@
       "id": "f01",
       "question": "What caused the AWS EU West service event on August 7th, and what did the utility provider initially suspect before revising its diagnosis?",
       "category": "factual",
-      "expected_sources": ["https://aws.amazon.com/message/2329B7/"]
+      "expected_sources": [
+        "https://aws.amazon.com/message/2329B7/"
+      ]
     },
     {
       "id": "f02",
       "question": "What was the root cause of the Amazon DynamoDB service disruption in us-east-1 in October 2025?",
       "category": "factual",
-      "expected_sources": ["https://aws.amazon.com/message/101925/"]
+      "expected_sources": [
+        "https://aws.amazon.com/message/101925/"
+      ]
     },
     {
       "id": "f03",
       "question": "Why were CircleCI jobs stuck in a \"not running\" state on November 8, 2021?",
       "category": "factual",
-      "expected_sources": ["https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890"]
+      "expected_sources": [
+        "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890"
+      ]
     },
     {
       "id": "f04",
       "question": "What went negative inside Cloudflare's RRDNS software at the leap second, and what did that cause?",
       "category": "factual",
-      "expected_sources": ["https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/"]
+      "expected_sources": [
+        "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/"
+      ]
     },
     {
       "id": "f05",
       "question": "What failure took all of Cloudflare's edge routers offline in the March 2013 outage?",
       "category": "factual",
-      "expected_sources": ["https://blog.cloudflare.com/todays-outage-post-mortem-82515/"]
+      "expected_sources": [
+        "https://blog.cloudflare.com/todays-outage-post-mortem-82515/"
+      ]
     },
     {
       "id": "f06",
       "question": "What did the data update crash in AppNexus's impression bus in September 2013, and how many impbus systems were affected?",
       "category": "factual",
-      "expected_sources": ["https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"]
+      "expected_sources": [
+        "https://medium.com/xandr-tech/2013-09-17-outage-postmortem-586b19ae4307"
+      ]
     },
     {
       "id": "f07",
       "question": "What caused the Google Compute Engine persistent disk errors in europe-west1-b in August 2015?",
       "category": "factual",
-      "expected_sources": ["https://status.cloud.google.com/incident/compute/15056#5719570367119360"]
+      "expected_sources": [
+        "https://status.cloud.google.com/incident/compute/15056#5719570367119360"
+      ]
     },
     {
       "id": "f08",
       "question": "How long did the GoCardless API go down during the Postgres migration, and what caused it?",
       "category": "factual",
-      "expected_sources": ["https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/"]
+      "expected_sources": [
+        "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/"
+      ]
     },
     {
       "id": "f09",
       "question": "Why did incident.io's incident identifiers jump unexpectedly, for example to INC-52 for a customer with 20 incidents?",
       "category": "factual",
-      "expected_sources": ["https://incident.io/blog/one-two-skip-a-few"]
+      "expected_sources": [
+        "https://incident.io/blog/one-two-skip-a-few"
+      ]
     },
     {
       "id": "f10",
       "question": "How many customer sites did the Atlassian April 2022 outage affect, and how long did full restoration take?",
       "category": "factual",
-      "expected_sources": ["https://www.atlassian.com/engineering/post-incident-review-april-2022-outage"]
+      "expected_sources": [
+        "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage"
+      ]
     },
     {
       "id": "f11",
       "question": "Why did Mozilla's add-ons stop working in the 2019 outage, and why was it more complicated than a simple lapse in planning?",
       "category": "factual",
-      "expected_sources": ["https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/"]
+      "expected_sources": [
+        "https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/"
+      ]
     },
     {
       "id": "f12",
       "question": "What types of traffic made up the March 24 DDoS attack on Basecamp, and what was its peak volume?",
       "category": "factual",
-      "expected_sources": ["https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem"]
+      "expected_sources": [
+        "https://signalvnoise.com/posts/3729-basecamp-network-attack-postmortem"
+      ]
     },
     {
       "id": "f13",
       "question": "Why was Basecamp 3 read-only for almost five hours on November 9th, 2018?",
       "category": "factual",
-      "expected_sources": ["https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/"]
+      "expected_sources": [
+        "https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/"
+      ]
     },
     {
       "id": "f14",
       "question": "How did Knight Capital's failed deployment lead to a $460 million loss in 45 minutes, and what legacy functionality was involved?",
       "category": "factual",
-      "expected_sources": ["https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"]
+      "expected_sources": [
+        "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/"
+      ]
     },
     {
       "id": "f15",
       "question": "What happened to the Chia mainnet mempool during the October 2021 dust storm, and what was the impact on farmers?",
       "category": "factual",
-      "expected_sources": ["https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md"]
+      "expected_sources": [
+        "https://github.com/Chia-Network/post-mortem/blob/main/2021-10/2021-10-31-DustStorm.md"
+      ]
+    },
+    {
+      "id": "f16",
+      "question": "What maintenance action triggered the October 2021 Facebook outage, and why did its DNS servers withdraw BGP advertisements?",
+      "category": "factual",
+      "expected_sources": [
+        "https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/"
+      ]
+    },
+    {
+      "id": "f17",
+      "question": "What did CrowdStrike identify as the root cause of the July 2024 Channel File 291 incident?",
+      "category": "factual",
+      "expected_sources": [
+        "https://www.crowdstrike.com/falcon-content-update-remediation-and-guidance-hub/"
+      ]
+    },
+    {
+      "id": "f18",
+      "question": "What triggered Fastly’s June 8, 2021 global outage?",
+      "category": "factual",
+      "expected_sources": [
+        "https://www.fastly.com/blog/summary-of-june-8-outage"
+      ]
+    },
+    {
+      "id": "f19",
+      "question": "What maintenance work preceded the October 21, 2018 loss of connectivity to GitHub’s primary US East Coast data center?",
+      "category": "factual",
+      "expected_sources": [
+        "https://blog.github.com/2018-10-30-oct21-post-incident-analysis/"
+      ]
+    },
+    {
+      "id": "f20",
+      "question": "What MySQL setting did Razorpay identify as critical to replication during its RDS Multi-AZ failover?",
+      "category": "factual",
+      "expected_sources": [
+        "https://razorpay.com/blog/day-of-rds-multi-az-failover/"
+      ]
+    },
+    {
+      "id": "f21",
+      "question": "What caused the accidental removal of data from GitLab.com’s primary database on January 31, 2017?",
+      "category": "factual",
+      "expected_sources": [
+        "https://about.gitlab.com/2017/02/10/postmortem-of-database-outage-of-january-31/"
+      ]
+    },
+    {
+      "id": "f22",
+      "question": "What update triggered Datadog’s March 2023 multi-region connectivity incident, and what network behavior did it expose?",
+      "category": "factual",
+      "expected_sources": [
+        "https://www.datadoghq.com/blog/2023-03-08-multiregion-infrastructure-connectivity-issue/"
+      ]
+    },
+    {
+      "id": "f23",
+      "question": "Which Redis client library bug caused some ChatGPT users to see another user’s chat history in March 2023?",
+      "category": "factual",
+      "expected_sources": [
+        "https://openai.com/blog/march-20-chatgpt-outage"
+      ]
+    },
+    {
+      "id": "f24",
+      "question": "Which BBC Online services were affected by the July 19, 2014 outage?",
+      "category": "factual",
+      "expected_sources": [
+        "https://www.bbc.co.uk/blogs/internet/entries/a37b0470-47d4-3991-82bb-a7d5b8803771"
+      ]
+    },
+    {
+      "id": "f25",
+      "question": "Why did Reddit say it could not simply roll back the Kubernetes upgrade during the Pi Day outage?",
+      "category": "factual",
+      "expected_sources": [
+        "https://www.reddit.com/r/RedditEng/comments/11xx5o0/you_broke_reddit_the_piday_outage/"
+      ]
+    },
+    {
+      "id": "f26",
+      "question": "What configuration rollout bug caused GitHub’s DNS outage?",
+      "category": "factual",
+      "expected_sources": [
+        "https://github.blog/news-insights/the-library/dns-outage-post-mortem/"
+      ]
+    },
+    {
+      "id": "f27",
+      "question": "Which minimum-capacity setting was accidentally removed from the EC2 DNS resolver configuration in the Seoul region?",
+      "category": "factual",
+      "expected_sources": [
+        "https://aws.amazon.com/message/74876-2/"
+      ]
     },
     {
       "id": "x01",
@@ -183,28 +309,40 @@
       ]
     },
     {
-      "id": "u01",
-      "question": "What caused the October 2021 Facebook outage that withdrew its BGP routes?",
-      "category": "unanswerable",
-      "expected_sources": []
+      "id": "x11",
+      "question": "Compare Datadog’s September 2020 and March 2023 connectivity incidents: what distinct trigger caused each outage?",
+      "category": "cross-document",
+      "expected_sources": [
+        "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
+        "https://www.datadoghq.com/blog/2023-03-08-multiregion-infrastructure-connectivity-issue/"
+      ]
     },
     {
-      "id": "u02",
-      "question": "What was the root cause of the July 2024 CrowdStrike faulty content update incident?",
-      "category": "unanswerable",
-      "expected_sources": []
+      "id": "x12",
+      "question": "What different events interrupted network connectivity during the October 2021 Facebook outage and the October 2018 GitHub outage?",
+      "category": "cross-document",
+      "expected_sources": [
+        "https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/",
+        "https://blog.github.com/2018-10-30-oct21-post-incident-analysis/"
+      ]
     },
     {
-      "id": "u03",
-      "question": "How did the June 2021 Fastly outage start, and which customer configuration triggered it?",
-      "category": "unanswerable",
-      "expected_sources": []
+      "id": "x13",
+      "question": "Compare the data loss during Razorpay’s MySQL RDS failover with the accidental removal of GitLab’s primary database data.",
+      "category": "cross-document",
+      "expected_sources": [
+        "https://about.gitlab.com/2017/02/10/postmortem-of-database-outage-of-january-31/",
+        "https://razorpay.com/blog/day-of-rds-multi-az-failover/"
+      ]
     },
     {
-      "id": "u04",
-      "question": "What did GitHub's October 2018 postmortem say about its MySQL cluster partition?",
-      "category": "unanswerable",
-      "expected_sources": []
+      "id": "x14",
+      "question": "What different failures caused the Cloudflare leap-second DNS incident and GitHub’s DNS outage?",
+      "category": "cross-document",
+      "expected_sources": [
+        "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/",
+        "https://github.blog/news-insights/the-library/dns-outage-post-mortem/"
+      ]
     },
     {
       "id": "u05",
@@ -239,6 +377,24 @@
     {
       "id": "u10",
       "question": "What does the Log4Shell vulnerability postmortem say about how the exploit was first detected?",
+      "category": "unanswerable",
+      "expected_sources": []
+    },
+    {
+      "id": "u11",
+      "question": "Which Fastly customer made the configuration change that triggered the June 8 outage?",
+      "category": "unanswerable",
+      "expected_sources": []
+    },
+    {
+      "id": "u12",
+      "question": "How much compensation did Facebook pay customers for the October 2021 outage?",
+      "category": "unanswerable",
+      "expected_sources": []
+    },
+    {
+      "id": "u13",
+      "question": "What was the exact AWS RDS instance identifier for Razorpay’s primary database during the failover?",
       "category": "unanswerable",
       "expected_sources": []
     }

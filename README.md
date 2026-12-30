@@ -73,7 +73,7 @@ The last column says what a command needs beyond a checkout. "Key" is the Groq A
 | `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without re-embedding, changed sources are replaced, and sources removed from the manifest are deleted. | Network on first run (sources, embedding model); no key |
 | `make ask QUESTION="..." [ARGS=...]` | Answers one question as a user: `ARGS="--user alice"` or `INCIDENT_RAG_USER` (a simulation, not authentication; with no user nothing is accessible and the answer is the cautious abstention, with no generation call). A named user with no permitted sources or a restricted best match gets generic `Access denied.` without document details. Prints the answer and numbered sources, then latency (retrieval and generation separately) and an estimated cost. An abstention prints `Abstained: ...` with the same latency and cost line. `ARGS="--retrieval-mode vector"` selects the retrieval mode (default `hybrid`, or `RETRIEVAL_MODE`). Errors (no index, no credentials) print `error: ...` and exit 1. | Key and network; an ingested index |
 | `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. An "Act as user" selector (a simulation, not authentication; default `INCIDENT_RAG_USER` if listed, else no user, who sees nothing) controls which documents are visible, and switching user clears the display history. A named user with no permitted sources or a restricted best match sees generic `Access denied.` without document details. A "Retrieval mode" selector (default `hybrid`, or `RETRIEVAL_MODE`) switches between vector and hybrid retrieval. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores (see [Retrieval modes](#retrieval-modes)). The "Eval results" tab shows the latest `make eval` record: one table with a column per retrieval mode (retrieval metrics with question counts, answer-level metrics, and judge scores labelled "approximate" with their denominators and judge cost) and a per-question table with misses marked. The generation and vector-store clients are reused across questions. | Key and network to ask; an ingested index |
-| `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless 20–30 entries are valid. | Nothing (offline) |
+| `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless at least 20 entries are valid. | Nothing (offline) |
 | `make discover-corpus` | Proposes new candidates from Dan Luu's list. | Network |
 | `make eval` | Validates the eval set, then runs **both retrieval modes** (`vector`, `hybrid`) over the same questions and prints them side by side: retrieval metrics (hit rate, MRR), then every question through the answer function one call at a time within the rate limits (abstention rate, false-abstention rate, latency, cost, failed calls) and the approximate judge scores. If both modes retrieve identical chunks in the same order for a question, its answer and judgement are reused (and count in both modes' cost and token totals). Writes `data/eval-latest.json` (a `modes` section per mode); exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation and judging for both modes (no API key needed); `ARGS=--fresh` discards saved progress and starts over; `ARGS="--modes vector"` runs one mode; `ARGS=--validate-only` only validates. A scoring run needs a user (`ARGS="--user alice"` or `INCIDENT_RAG_USER`); the user is recorded in the results and the run fingerprint. The committed records are listed under [Evaluation results](#evaluation-results). | Key and network for the full run; none with `--retrieval-only` or `--validate-only`; an ingested index except for `--validate-only` |
 | `make test` | Runs pytest and strict mypy. Provider calls are mocked. | Nothing (offline) |
@@ -420,9 +420,32 @@ _The Eval results tab showing the retrieval-only comparison of vector and hybrid
 
 ## Evaluation results
 
-Every figure below is copied from a committed record, never from the git-ignored latest-results file, and a test (`tests/test_readme.py`) fails if a marked figure drifts from its record. Both records ran on the same [eval set](eval/eval_set.json): 35 <!-- fig:baseline eval_set.size --> questions, of which 15 <!-- fig:baseline metrics.category_counts.factual --> are factual, 10 <!-- fig:baseline metrics.category_counts.cross-document --> cross-document and 10 <!-- fig:baseline metrics.unanswerable --> unanswerable (so 25 <!-- fig:baseline metrics.answerable --> are answerable), SHA-256 prefix `e0525d2e`. The index holds 503 <!-- fig:baseline index.chunks --> chunks with the settings in the record (top-k 5).
+Every figure below is copied from a committed record, never from the git-ignored latest-results file, and a test (`tests/test_readme.py`) fails if a marked figure drifts from its record. The historical records ran on the same [original eval set](eval/eval_set_original_35.json): 35 <!-- fig:baseline eval_set.size --> questions, of which 15 <!-- fig:baseline metrics.category_counts.factual --> are factual, 10 <!-- fig:baseline metrics.category_counts.cross-document --> cross-document and 10 <!-- fig:baseline metrics.unanswerable --> unanswerable (so 25 <!-- fig:baseline metrics.answerable --> are answerable), SHA-256 prefix `e0525d2e`. The index held 503 <!-- fig:baseline index.chunks --> chunks with the settings in those records (top-k 5).
 
-**This is a small sample.** One question is worth 4 points of hit rate (1 in 25) and 10 points of cross-document hit rate (1 in 10). Read differences of one or two questions as suggestive, not established.
+These committed results are historical and use the original 26-document corpus.
+The current default [eval set](eval/eval_set.json) has 50 questions (27 factual,
+14 cross-document, 9 unanswerable); four questions previously marked
+unanswerable are now factual because their sources were ingested.
+
+### Expanded-corpus retrieval-only record
+
+[`eval/baselines/corpus-expanded-retrieval-only.json`](eval/baselines/corpus-expanded-retrieval-only.json)
+records `make eval ARGS="--retrieval-only --user alice"` on the expanded
+184-document Chroma index (3,239 <!-- fig:expanded index.chunks --> chunks). The run measures retrieval only, not
+answer quality, abstention, latency, or generation cost.
+
+| Measure | Vector | Hybrid |
+| --- | --- | --- |
+| Hit rate | 0.902 <!-- fig:expanded modes.vector.metrics.overall.hit_rate --> | 0.927 <!-- fig:expanded modes.hybrid.metrics.overall.hit_rate --> |
+| MRR | 0.801 <!-- fig:expanded modes.vector.metrics.overall.mrr --> | 0.878 <!-- fig:expanded modes.hybrid.metrics.overall.mrr --> |
+| Factual hit rate | 1.000 <!-- fig:expanded modes.vector.metrics.factual.hit_rate --> | 1.000 <!-- fig:expanded modes.hybrid.metrics.factual.hit_rate --> |
+| Cross-document hit rate | 0.714 <!-- fig:expanded modes.vector.metrics.cross-document.hit_rate --> | 0.786 <!-- fig:expanded modes.hybrid.metrics.cross-document.hit_rate --> |
+| Cross-document source coverage | 0.488 <!-- fig:expanded modes.vector.metrics.cross-document.source_coverage --> | 0.619 <!-- fig:expanded modes.hybrid.metrics.cross-document.source_coverage --> |
+
+**These are small samples.** The historical results have 25 answerable and 10
+cross-document questions; the expanded set has 41 answerable and 14
+cross-document questions. Treat differences of only a few hits as suggestive,
+not established.
 
 ### Vector baseline
 
@@ -522,7 +545,7 @@ remains.
 | Local embeddings (fastembed `bge-small-en-v1.5`) over a hosted embedding API | No key or cost for ingest; corpus text never leaves the machine | A one-time model download; no comparison with a hosted model; changing the model means deleting the index and re-ingesting | [ADR 0002](docs/adr/0002-local-embeddings-and-groq-generation.md) |
 | Groq free tier (`openai/gpt-oss-120b`) over a paid model | Nothing to pay; an OpenAI-compatible endpoint, with model and URL overridable | Tight token limits that stretch a full eval over days and left it unfinished; no paid model was compared | [ADR 0002](docs/adr/0002-local-embeddings-and-groq-generation.md), [acceptance report](docs/evidence/phase2-acceptance.md) |
 | Fixed chunking (1,000 characters, 200 overlap) and top five over tuning | One documented setting, so eval numbers describe one configuration | Any gain from other sizes or a different top-k; retrieval mode is the only setting that varies | [Phase 1 spec](.scratch/incident-rag-phase1/spec.md) |
-| BM25 built in memory over a search service | No new dependency, store or re-ingestion; built from the stored chunks | Rebuilt per process and only simple lowercase word splitting; fine for 26 documents, not for a large corpus | [Hybrid ticket](.scratch/incident-rag-phase2/issues/08-hybrid-retrieval-and-two-mode-eval.md) |
+| BM25 built in memory over a search service | No new dependency, store or re-ingestion; built from the stored chunks | Rebuilt per process and only simple lowercase word splitting; performance has not been benchmarked at the expanded corpus size | [Hybrid ticket](.scratch/incident-rag-phase2/issues/08-hybrid-retrieval-and-two-mode-eval.md) |
 | Local Chroma index over a managed vector store | Nothing to host; the index stays on the machine, as [ADR 0001](docs/adr/0001-drop-license-eligibility-for-local-prototype.md) requires | Sharing, concurrent use and access control; approximate candidates that vary between processes | [Phase 1 spec](.scratch/incident-rag-phase1/spec.md) |
 | Abstention by prompt and citation over a calibrated threshold | No labelled calibration data needed; abstains on `INSUFFICIENT_EVIDENCE` or when nothing is cited | A confidence score; some false abstentions and one answered unanswerable question | [Phase 1 spec](.scratch/incident-rag-phase1/spec.md), [baseline ticket](.scratch/incident-rag-phase2/issues/07-run-and-commit-vector-only-baseline.md) |
 
@@ -535,7 +558,7 @@ The remaining Phase 3 stretch goals (incremental indexing,
 PII handling and an audit log) were not attempted; they are the
 natural next steps (see [Project status](#project-status-and-further-reading)).
 
-- **Corpus size** (not built): 26 documents fit in memory and a local index; a larger corpus would stress both.
+- **Corpus scaling** (not tested): the gate has no upper limit; very large corpora may stress local storage and in-memory hybrid retrieval.
 - **Incremental indexing** (not built): `make ingest` skips unchanged sources, but there is no streaming or scheduled update.
 - **A real search backend** (not built): replace the in-memory BM25 and local Chroma index with a service.
 - **Reranking and query rewriting** (not built): retrieval is one pass, with no second-stage ranking or rewritten queries.
@@ -546,15 +569,15 @@ natural next steps (see [Project status](#project-status-and-further-reading)).
   answer-level evaluation traces. See the
   [approved scope](#operational-logging-and-tracing). Metrics servers, hosted
   dashboards and audit logging remain out of scope.
-- **Eval at scale** (not built): the eval set is 35 questions run on demand, and the *Judge* is approximate.
+- **Eval at scale** (not built): the current 50-question eval set runs on demand, and the *Judge* is approximate.
 
 ## Corpus and licensing
 
-[`corpus/manifest.json`](corpus/manifest.json) holds 26 reviewed English
+[`corpus/manifest.json`](corpus/manifest.json) holds 184 reviewed English
 postmortems, the count reported by `make verify-corpus` (6 with a recorded
-license and 20 with unverified reuse terms). Six are Markdown postmortems from
+license and 178 with unverified reuse terms). Six are Markdown postmortems from
 [Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem)
-(Apache-2.0, recorded in the license fields); the rest are HTML pages discovered
+(Apache-2.0, recorded in the license fields); the other 178 are HTML pages discovered
 through [Dan Luu's list](https://github.com/danluu/post-mortems), converted to
 Markdown.
 
@@ -570,15 +593,19 @@ Each entry records `title`, `company`, canonical `source_url`, `license`,
 `reuse_policy_covers_text`, `retrieved_at`, the `content_sha256` of the
 native or converted Markdown, optional `discovery_url`, and `fetch_url` when the
 download location differs from the canonical URL (an archive snapshot or a raw
-GitHub URL). Ingestion is enabled only when 20 to 30 entries are valid. If the cached or fetched text no longer matches
+GitHub URL). Ingestion is enabled when at least 20 entries are valid, with no
+upper limit. The expanded corpus policy is recorded in
+[ADR 0006](docs/adr/0006-expand-corpus-to-all-list-candidates.md). If the cached or fetched text no longer matches
 `content_sha256`, ingestion still indexes it and warns; delete that file in
 `data/cache/` to refetch.
 
-`make discover-corpus` visits incident categories round-robin with at most two
-proposals per company, processes text in memory, and writes metadata to
-`data/corpus-candidates.json`. It never edits the reviewed manifest; copy
-entries into it only after reviewing them. Existing proposal files are not
-overwritten:
+`make discover-corpus` visits incident categories round-robin and proposes all
+usable, distinct sources by default. It skips known non-postmortems (Wikipedia
+articles, reviewed status dashboards, an RFC, bug reports) and pages declared
+non-English. It processes text in memory and writes
+metadata to `data/corpus-candidates.json`. It never edits the reviewed
+manifest; copy entries into it only after reviewing them. Use `--limit N` to
+cap proposals. Existing proposal files are not overwritten:
 
 ```sh
 uv run python -m incident_rag.discover --limit 24 --output data/corpus-candidates-next.json
@@ -635,7 +662,8 @@ Further reading:
   abstention, Hit rate, MRR, Judge).
 - [`docs/adr/`](docs/adr/): [0001 license is not eligibility](docs/adr/0001-drop-license-eligibility-for-local-prototype.md),
   [0002 local embeddings and Groq generation](docs/adr/0002-local-embeddings-and-groq-generation.md),
-  [0003 hybrid as the default retrieval mode](docs/adr/0003-hybrid-default-retrieval-mode.md).
+  [0003 hybrid as the default retrieval mode](docs/adr/0003-hybrid-default-retrieval-mode.md),
+  [0007 refresh evals for the expanded corpus](docs/adr/0007-refresh-eval-for-expanded-corpus.md).
 - [`prompt.md`](prompt.md) and [`docs/agents/`](docs/agents/) for the project's
   workflow and local documentation conventions, including
   [verification and review](docs/agents/verification.md). Where `prompt.md` and an

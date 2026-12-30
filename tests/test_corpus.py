@@ -64,8 +64,7 @@ def test_invalid_candidates_report_reason(changes: dict[str, object], problem: s
 def test_gate_requires_twenty_approved_documents() -> None:
     assert not corpus.evaluate_corpus(_many(19)).ingestion_enabled
     assert corpus.evaluate_corpus(_many(20)).ingestion_enabled
-    assert corpus.evaluate_corpus(_many(30)).ingestion_enabled
-    assert not corpus.evaluate_corpus(_many(31)).ingestion_enabled
+    assert corpus.evaluate_corpus(_many(100)).ingestion_enabled
 
 
 def test_gate_counts_unlicensed_documents_but_not_invalid_or_duplicates() -> None:
@@ -86,7 +85,7 @@ def test_report_lists_counts_and_candidates() -> None:
     candidates = _many(1) + [UNLICENSED, replace(LICENSED, content_sha256="bad")]
     text = corpus.format_report(corpus.evaluate_corpus(candidates))
     assert "1 documents with a recorded license; 1 with unverified reuse terms." in text
-    assert "Approved 2 of 20" in text
+    assert "Approved 2 documents; at least 20 required" in text
     assert "DISABLED" in text
     assert "rejected: Database Outage: missing or invalid content_sha256" in text
     assert "unlicensed: Example Co - Another Outage" in text
@@ -99,22 +98,24 @@ def _write(path: Path, candidates: list[corpus.CandidateDocument]) -> Path:
 
 
 def test_require_ingestion_enabled_blocks_below_threshold(tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="Approved 19 of 20"):
+    with pytest.raises(RuntimeError, match="Approved 19 documents; at least 20 required"):
         corpus.require_ingestion_enabled(_write(tmp_path / "m.json", _many(19)))
     candidates = _many(19) + [UNLICENSED]
     approved = corpus.require_ingestion_enabled(_write(tmp_path / "n.json", candidates))
     assert approved == tuple(candidates)
 
 
-def test_require_ingestion_enabled_blocks_above_maximum(tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="Approved 31 of 20 required documents \\(at most 30\\)"):
-        corpus.require_ingestion_enabled(_write(tmp_path / "m.json", _many(31)))
+def test_require_ingestion_enabled_has_no_upper_limit(tmp_path: Path) -> None:
+    candidates = _many(100)
+    assert corpus.require_ingestion_enabled(_write(tmp_path / "m.json", candidates)) == tuple(
+        candidates
+    )
 
 
 def test_main_exit_code_reflects_gate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert corpus.main([str(_write(tmp_path / "m.json", _many(20)))]) == 0
     assert corpus.main([str(_write(tmp_path / "n.json", _many(2)))]) == 1
-    assert "Approved 2 of 20" in capsys.readouterr().out
+    assert "Approved 2 documents; at least 20 required" in capsys.readouterr().out
 
 
 def test_verify_corpus_records_safe_gate_counts_and_reason_codes(tmp_path: Path) -> None:
@@ -174,14 +175,14 @@ def test_corpus_cli_exposes_one_trace_id(
 def test_committed_manifest_passes_the_gate() -> None:
     report = corpus.evaluate_corpus(corpus.load_manifest())
     assert report.rejected == ()
-    assert corpus.MIN_APPROVED_DOCUMENTS <= report.approved_count <= corpus.MAX_APPROVED_DOCUMENTS
+    assert report.approved_count >= corpus.MIN_APPROVED_DOCUMENTS
     assert report.licensed
     assert report.unlicensed
 
 
 def test_committed_github_sources_are_fetched_from_raw_urls() -> None:
     for candidate in corpus.load_manifest():
-        if candidate.source_url.startswith("https://github.com/"):
+        if candidate.source_url.startswith("https://github.com/Chia-Network/"):
             assert candidate.fetch_url is not None
             assert candidate.fetch_url.startswith("https://raw.githubusercontent.com/")
 

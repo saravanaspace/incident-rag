@@ -1,5 +1,10 @@
 # Phase 4 acceptance report
 
+> Historical record: corpus counts and gate output below describe the original
+> 26-document corpus. The 30-document cap was removed by
+> [ADR 0006](../adr/0006-expand-corpus-to-all-list-candidates.md); run
+> `make verify-corpus` for current counts.
+
 Branch `phase4/t06` (merged from `phase4/readme`), 2026-11-30. Spec: [spec.md](../../.scratch/incident-rag-phase4/spec.md). Docs-only phase: the README write-up, with no change to application behaviour.
 
 `make test` (pytest and strict mypy, offline, no credentials), run in a clean worktree after `uv sync --group dev`:

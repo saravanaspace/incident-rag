@@ -4,6 +4,7 @@
 **Scope:** Phase 1 only
 **Revision (2026-11-30, providers):** Per the user, embeddings moved from OpenAI `text-embedding-3-small` to local fastembed `BAAI/bge-small-en-v1.5`, and generation from `gpt-6-luna` to Groq `openai/gpt-oss-120b`, to stay on free tiers. 429 retry is deferred.
 **Revision (2026-11-30):** Per the user, the license/reuse-terms eligibility restriction is dropped. This is a local prototype; any reviewed manifest source counts toward the corpus. License fields remain informational metadata. Source text and the index stay local and uncommitted.
+**Revision (2026-12-30):** Per the user, remove the 30-document maximum and include all viable, distinct postmortems from Dan Luu's list. Keep the 20-document minimum, category round-robin ordering, source-quality checks, and explicit review of candidates; remove the per-company discovery cap. Exclude known non-postmortems, sources declared non-English, and duplicate canonical source URLs.
 
 ## Goal
 
@@ -40,16 +41,16 @@ Each question is answered independently. Displayed chat history does not become 
 
 ## Corpus and ingestion gate
 
-Target **20–30** English postmortems in a reviewed manifest. **License and reuse terms are not an eligibility criterion** (user decision, 2026-11-30: local prototype). A document is eligible when its manifest entry has valid metadata and is either upstream Markdown or HTML that is converted to Markdown.
+Target all viable English postmortems in a reviewed manifest, with a **minimum of 20 and no upper limit** (user decision, 2026-12-30). **License and reuse terms are not an eligibility criterion** (user decision, 2026-11-30: local prototype). A document is eligible when its manifest entry has valid metadata and is either upstream Markdown or HTML that is converted to Markdown.
 
-The `danluu/post-mortems` list is used to discover candidate URLs. Where a license is known it is recorded (`license`, `license_url`, `reuse_policy_covers_text: true`); otherwise those fields are null and the entry is reported as having unverified reuse terms. Unknown reuse terms never block ingestion, but the app does not claim rights it has not verified: source text and the vector index stay local and are never committed. Record the actual upstream format, a canonical publisher URL, and a separate `fetch_url` whenever the download location differs (an archive snapshot, or the raw URL of a GitHub Markdown file). Discovery produces unreviewed proposals in a separate file and never edits the reviewed manifest; entries enter it only by explicit review. To propose diverse examples, discovery visits incident categories round-robin with at most two proposals per company.
+The `danluu/post-mortems` list is used to discover candidate URLs. Where a license is known it is recorded (`license`, `license_url`, `reuse_policy_covers_text: true`); otherwise those fields are null and the entry is reported as having unverified reuse terms. Unknown reuse terms never block ingestion, but the app does not claim rights it has not verified: source text and the vector index stay local and are never committed. Record the actual upstream format, a canonical publisher URL, and a separate `fetch_url` whenever the download location differs (an archive snapshot, or the raw URL of a GitHub Markdown file). Discovery produces unreviewed proposals in a separate file and never edits the reviewed manifest; entries enter it only by explicit review. Discovery visits incident categories round-robin without a per-company cap, deduplicates canonical source URLs, and omits known non-postmortems and pages declared in a non-English language.
 
 Before ingesting content:
 
 1. Prepare a manifest of candidate postmortems with their upstream formats.
 2. Review each document's title, company, canonical source URL, upstream format, and any known license.
-3. Enable ingestion only when 20 to 30 manifest entries are valid. Report entries with a recorded license and entries with unverified reuse terms separately, plus rejected entries and their reasons.
-4. If fewer than 20 or more than 30 are valid, stop and report the counts and candidates. The 30-document maximum is enforced by the gate (revised 2026-11-30 at the user's request).
+3. Enable ingestion only when at least 20 manifest entries are valid. Report entries with a recorded license and entries with unverified reuse terms separately, plus rejected entries and their reasons.
+4. If fewer than 20 are valid, stop and report the counts and candidates. There is no upper limit (revised 2026-12-30 at the user's request).
 
 Record retrieval time and the SHA-256 of the Markdown text (converted text for HTML sources) to support repeatability. Verification may fetch and convert text in memory but must not cache source text or index it. Ingestion fetches source text into a local cache keyed by the fetched URL, and reuses the cache on later runs. If cached or refetched text no longer matches `content_sha256`, ingestion still indexes it, warns, and records the actual hash on the chunks. Do not commit source text; keep raw text and the local vector index out of version control.
 
@@ -97,7 +98,7 @@ Record retrieval time and the SHA-256 of the Markdown text (converted text for H
 
 | ID | Acceptance criterion | Verification |
 | --- | --- | --- |
-| AC-1 | A reviewed manifest contains 20–30 English postmortems with required metadata (license fields null when unknown) and native or converted Markdown hashes. The gate reports entries with a recorded license and with unverified reuse terms separately, and stops outside 20–30 valid entries. Discovery never edits the reviewed manifest. | Review the manifest and run `make verify-corpus` and the offline tests. |
+| AC-1 | A reviewed manifest contains all viable, distinct English postmortems from the current Dan Luu list, with required metadata (license fields null when unknown) and native or converted Markdown hashes. The gate reports entries with a recorded license and with unverified reuse terms separately, requires at least 20 valid entries, and has no upper limit. Discovery never edits the reviewed manifest. | Review proposals and the manifest, then run `make verify-corpus` and the offline tests. |
 | AC-2 | `make ingest` fetches/caches only manifest sources, converts HTML sources to Markdown, creates a persistent local Chroma index with full source metadata, and is safe to rerun without duplicating unchanged documents. | Offline ingestion tests (real Chroma, mocked embeddings) plus running `make ingest` twice against the real corpus and comparing counts. |
 | AC-3 | `make ask QUESTION="..."` returns a generated answer with citations that map to source metadata. | Automated test with mocked provider calls, plus a manual API-backed smoke query. |
 | AC-4 | The shared pipeline is used by both CLI and UI; neither interface implements its own retrieval or generation logic. | Automated tests and code review of call paths. |
@@ -110,7 +111,7 @@ Record retrieval time and the SHA-256 of the Markdown text (converted text for H
 
 1. Scaffold the Python project, dependencies, Makefile, and ignored local data paths.
 2. Implement the shared pipeline and offline tests with synthetic fixtures.
-3. Discover candidates and prepare the reviewed source manifest. If fewer than 20 valid entries exist, pause ingestion and report counts.
+3. Discover all viable candidates and prepare the reviewed source manifest. If fewer than 20 valid entries exist, pause ingestion and report counts.
 4. Implement repeatable ingestion and persistent Chroma storage for manifest entries.
 5. Add the CLI and verify citations and abstention behavior.
 6. Add the Streamlit UI using the same pipeline; capture a screenshot.
@@ -118,4 +119,4 @@ Record retrieval time and the SHA-256 of the Markdown text (converted text for H
 
 ## Approval gate
 
-This document is approved for Phase 1, including the 2026-11-30 revision that removes license restrictions for this local prototype. If a requirement or source constraint changes, update the spec and request approval before proceeding. No broader crawling or automatic source approval is authorized: only manifest-listed sources are fetched, and new sources enter the manifest by explicit review.
+This document is approved for Phase 1, including the revisions that remove license restrictions for this local prototype and expand the corpus to all viable entries from Dan Luu's list. Discovery remains limited to that list and never edits the reviewed manifest; the user's 2026-12-30 request authorizes batch review of all viable, distinct entries from that list.

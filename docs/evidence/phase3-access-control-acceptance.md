@@ -1,5 +1,10 @@
 # Phase 3a access-control acceptance report
 
+> Historical record: corpus counts and gate output below describe the original
+> 26-document corpus. The 30-document cap was removed by
+> [ADR 0006](../adr/0006-expand-corpus-to-all-list-candidates.md); run
+> `make verify-corpus` for current counts.
+
 Branch `phase3/05-document-acceptance` (merged with `phase3/access-control` at `8f35ce0`), 2026-12-18. Spec: [spec.md](../../.scratch/incident-rag-phase3-access-control/spec.md).
 
 **Result: AC-1 to AC-8 passed. The live-provider AC-6 CLI and UI smoke checks completed successfully.**

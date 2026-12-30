@@ -33,6 +33,12 @@
     [discovery](../../src/incident_rag/discover.py),
     [gate](../../src/incident_rag/corpus.py), [glossary](../../GLOSSARY.md),
     [ADR 0001](../../docs/adr/0001-drop-license-eligibility-for-local-prototype.md).
+- [09: Expand corpus from the full Dan Luu list](./issues/09-expand-corpus-from-dan-luu-list.md)
+  - Context: [manifest](../../corpus/manifest.json),
+    [discovery](../../src/incident_rag/discover.py),
+    [gate](../../src/incident_rag/corpus.py),
+    [ADR 0006](../../docs/adr/0006-expand-corpus-to-all-list-candidates.md),
+    [README](../../README.md).
 
 ## Deferred
 
