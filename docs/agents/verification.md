@@ -7,6 +7,27 @@ How to prove a change works, and what reviewers should check.
 - `make test` runs pytest and strict mypy offline: provider calls are mocked and no network is used. CI and the pre-push hook (`make hooks`) run it too.
 - Quote counts and figures from a command such as `make verify-corpus`, never from docs, which drift.
 - Turn any recurring review finding that a script can enforce into a test or CI check, not a prose rule.
+- README figures marked `fig:corpus` are checked against the reviewed Manifest;
+  evaluation figures remain checked against their historical committed records.
+
+## Bug reproduction and handoff
+
+Before diagnosing a reported failure, run a reproduction with the user's exact
+input, simulated User, Retrieval mode and relevant configuration. A reworded
+question or a successful nearby query is not evidence that the reported query
+works. For retrieval bugs, distinguish Manifest membership, indexed content,
+permitted results, ranking and generated answers.
+
+Turn the reproduction into a focused offline regression test at the shared
+pipeline seam when possible. Include metadata-only company/title matches when
+the change introduces or fixes that behavior, and preserve the existing
+permitted, restricted and no-User cases in both Retrieval modes.
+
+Record the worktree, branch and head commit with the commands and outcomes.
+Identify any subsequent edits and rerun their affected checks; run `make test`
+on the final state before a push. Label retrieval-only, mocked-generation and
+live-provider results separately. An unrun smoke test or incomplete evaluation
+remains unverified, even if the offline suite passes.
 
 ## Manual smoke test
 
@@ -118,7 +139,25 @@ durations, not separately visible.
 
 Review on two axes: the repo's documented standards (`AGENTS.md`, `prompt.md`, `pyproject.toml`) and the approved spec.
 
+- **Review efficiently:** start with `git diff --stat` and the changed-file list.
+  Read focused diffs for relevant source and tests; for large generated
+  manifests or result records, validate structure and invariants with scripts
+  and inspect targeted entries instead of repeatedly loading the entire file.
+  Statistics and scripts supplement review; they do not replace checking
+  changed behavior or representative generated data. Keep parallel review
+  inputs bounded to their assigned axis and avoid rereading the same material
+  when its evidence has not changed.
 - **Defaults:** test config defaults with environment-only settings and mocked HTTP. A client library's own default endpoint can differ from the one the spec requires.
 - **Counts and definitions:** check dataset entries against the spec's definition (for example, an RFC is not a postmortem), not only against the target number.
 - **Docs:** the spec, README, map and glossary match the code in the same commit.
+- **Scope changes:** read the full affected spec, including every exclusion,
+  rather than only changed lines. Reconcile conflicting constraints and record
+  a relaxed or dropped constraint in an ADR in the same change.
+- **Finding evidence:** cite the governing requirement, affected code path and
+  concrete consequence. Verify delegated findings before presenting them;
+  separate unverified concerns and optional refactors from confirmed defects.
+- **Review cost:** when discussing session or model cost, distinguish measured
+  usage from an estimate. Tool-call counts, diff size and conversation length
+  can suggest causes, but do not establish token usage or credit cost; state
+  when usage telemetry is unavailable.
 - **Whitespace:** `git diff --check` is clean.

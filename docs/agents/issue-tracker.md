@@ -25,7 +25,11 @@ Before setting `Status: resolved`:
 4. Add the issue to its `map.md` with a context pointer to every file that implements it, including tests.
 5. Refresh the spec's status header if the effort's state changed.
 
-`make test` enforces the `## Answer`, unchecked-box and map-link rules (`tests/test_project.py`). Do the rest by hand, in the same commit as the code, not as a follow-up turn.
+`make test` enforces the `## Answer`, unchecked-box and map-link rules, checks
+that map links resolve, and validates table column counts and required cells
+(`tests/test_project.py`). Ticket tables must retain their delivery description
+and linked implementation context. List-based maps remain supported. Do the rest
+by hand, in the same commit as the code, not as a follow-up turn.
 
 ## Changing a spec
 
