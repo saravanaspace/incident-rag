@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from incident_rag.corpus import load_manifest
-from incident_rag import eval_progress, eval_results, judge as judge_mod, pacing, pipeline
+from incident_rag import answer_cache, eval_progress, eval_results, judge as judge_mod, pacing, pipeline
 from incident_rag import telemetry
 from incident_rag.paths import DATA_DIR, PROJECT_ROOT
 
@@ -542,24 +542,39 @@ def run_answer_eval(
     user: str | None = None,
     retrieve: Callable[[str, str], Sequence[pipeline.RetrievedChunk]] | None = None,
     answer: Callable[[str, str], pipeline.AnswerResult] | None = None,
+    cached_probe: Callable[[str, list[pipeline.RetrievedChunk]], bool] | None = None,
     judge: Callable[..., judge_mod.JudgeResult] | None = None,
     pacer: pacing.Pacer | None = None,
     judge_pacer: pacing.Pacer | None = None,
     announce: Callable[[str], None] | None = None,
+    use_cache: bool = True,
 ) -> dict[str, Any]:
     """Run retrieval scoring, answer every question, then judge non-abstained answers, per mode.
 
     Completed stages are saved per question; a rerun with the same configuration fingerprint
     reuses them instead of repeating provider calls. When a later mode retrieves the same
     chunks in the same order as an earlier one, that answer and judgement are reused.
+    `use_cache=False` generates every answer fresh, like `ANSWER_CACHE=off`, for this call only.
     """
     user = _require_scoring_user(user)
     telemetry.set_current_attributes(
         {"question_count": len(questions), "mode_count": len(modes), "user_present": True}
     )
     retrieve = retrieve or partial(pipeline.retrieve, user=user)
-    answer = answer or (lambda text, mode: pipeline.answer_question(text, mode=mode, user=user))
+    if cached_probe is None:
+        # An injected answer function never reads the real cache, so it needs no probe.
+        cached_probe = (
+            partial(pipeline.answer_is_cached, use_cache=use_cache)
+            if answer is None
+            else (lambda question, chunks: False)
+        )
+    answer = answer or (
+        lambda text, mode: pipeline.answer_question(
+            text, mode=mode, user=user, use_cache=use_cache
+        )
+    )
     judge = judge or judge_mod.judge_answer
+    cache_enabled = use_cache and answer_cache.enabled()
     configuration = _run_configuration(eval_path, modes, user)
     models = configuration["models"]
     if progress_path is None:
@@ -691,22 +706,27 @@ def run_answer_eval(
             if saved_answer is not None:
                 result = eval_progress.answer_from_dict(saved_answer)
             else:
-                if stop_reason:
+                # A cache hit makes no provider call, so it never waits for or spends budget.
+                will_hit = cache_enabled and cached_probe(
+                    question.question, list(retrieved[mode, question.question])
+                )
+                if stop_reason and not will_hit:
                     skip_for_budget("evaluation.answer", ordinal, question_span)
                     not_run.append(base)
                     return
                 estimate = pacing.estimate_tokens(
                     pipeline.SYSTEM_PROMPT, question.question, evidence
                 )
-                if pacer.budget_reached(estimate):
+                if not will_hit and pacer.budget_reached(estimate):
                     stop_reason = "daily token budget reached"
                     skip_for_budget("evaluation.answer", ordinal, question_span)
                     not_run.append(base)
                     return
-                with telemetry.operation(
-                    "evaluation.pacing_wait", {"stage": "evaluation.answer"}
-                ):
-                    pacer.wait_for(estimate)
+                if not will_hit:
+                    with telemetry.operation(
+                        "evaluation.pacing_wait", {"stage": "evaluation.answer"}
+                    ):
+                        pacer.wait_for(estimate)
                 before = pacer.tokens_used
                 failure: Exception | None = None
                 with telemetry.operation(
@@ -741,8 +761,9 @@ def run_answer_eval(
                         attributes={"ordinal": ordinal, "reason": "upstream_failure"},
                     )
                     return
-                spend(pacer, models["generation"], before, result.total_tokens)
-                answer_usage.add(result.total_tokens, result.cost_usd)
+                if not result.cached:
+                    spend(pacer, models["generation"], before, result.total_tokens)
+                    answer_usage.add(result.total_tokens, result.cost_usd)
                 save(mode, "answers", question.id, eval_progress.answer_to_dict(result))
             rows.append(
                 {
@@ -752,6 +773,7 @@ def run_answer_eval(
                     "latency_seconds": result.latency_seconds,
                     "cost_usd": result.cost_usd,
                     "tokens": result.total_tokens,
+                    "cached": result.cached,
                 }
             )
             if result.abstained:
@@ -866,6 +888,7 @@ def run_answer_eval(
                 "questions": rows,
                 "failures": failures,
                 "not_run": not_run,
+                "cached_count": sum(1 for r in rows if r.get("cached")),
                 "stop_reason": stop_reason,
                 "message": DAILY_BUDGET_MESSAGE if stop_reason else None,
                 "limits": {
@@ -920,6 +943,7 @@ def run_answer_eval(
     )
     results["kind"] = "answer-level"
     results["status"] = "incomplete" if incomplete else "complete"
+    results["answer_cache_enabled"] = cache_enabled
     results["models"] = models
     results["prompt_versions"] = configuration["prompts"]
     results["schema_version"] = RESULT_SCHEMA_VERSION
@@ -1011,6 +1035,17 @@ def format_comparison_report(results: dict[str, Any]) -> str:
     lines.append("Per question (rank of first expected source):")
     lines += _table(eval_results.question_rows(loaded))
     resume = results.get("resume")
+    if results.get("answer_cache_enabled") is False:
+        lines.append("Answer cache: disabled for this run.")
+    else:
+        cached_total = sum(
+            body.get("answers", {}).get("cached_count", 0) for body in results["modes"].values()
+        )
+        if cached_total:
+            lines.append(
+                f"Answer cache: {cached_total} answers came from the cache (cost and tokens "
+                "count only newly generated answers); latency is not a fresh-run figure."
+            )
     if resume and resume["resumed"]:
         lines.append(
             f"Resumed saved progress: {resume['answers_reused']} answers and "
@@ -1038,6 +1073,11 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
     )
     parser.add_argument(
         "--fresh", action="store_true", help="discard saved eval progress before running"
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="generate every answer fresh, ignoring the answer cache (this run only)",
     )
     parser.add_argument(
         "--modes",
@@ -1104,6 +1144,7 @@ def main(argv: Sequence[str] | None = None, known_sources: Collection[str] | Non
                         modes=modes,
                         user=retrieval_user,
                         announce=print,
+                        use_cache=not args.no_cache,
                     )
             except EvalSetError as error:
                 span.set_outcome("error")

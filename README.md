@@ -75,7 +75,8 @@ The last column says what a command needs beyond a checkout. "Key" is the Groq A
 | `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. An "Act as user" selector (a simulation, not authentication; default `INCIDENT_RAG_USER` if listed, else no user, who sees nothing) controls which documents are visible, and switching user clears the display history. A named user with no permitted sources or a restricted best match sees generic `Access denied.` without document details. A "Retrieval mode" selector (default `hybrid`, or `RETRIEVAL_MODE`) switches between vector and hybrid retrieval. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores (see [Retrieval modes](#retrieval-modes)). The "Eval results" tab shows the latest `make eval` record: one table with a column per retrieval mode (retrieval metrics with question counts, answer-level metrics, and judge scores labelled "approximate" with their denominators and judge cost) and a per-question table with misses marked. The generation and vector-store clients are reused across questions. | Key and network to ask; an ingested index |
 | `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless at least 20 entries are valid. | Nothing (offline) |
 | `make discover-corpus` | Proposes new candidates from Dan Luu's list. | Network |
-| `make eval` | Validates the eval set, then runs **both retrieval modes** (`vector`, `hybrid`) over the same questions and prints them side by side: retrieval metrics (hit rate, MRR), then every question through the answer function one call at a time within the rate limits (abstention rate, false-abstention rate, latency, cost, failed calls) and the approximate judge scores. If both modes retrieve identical chunks in the same order for a question, its answer and judgement are reused (and count in both modes' cost and token totals). Writes `data/eval-latest.json` (a `modes` section per mode); exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation and judging for both modes (no API key needed); `ARGS=--fresh` discards saved progress and starts over; `ARGS="--modes vector"` runs one mode; `ARGS=--validate-only` only validates. A scoring run needs a user (`ARGS="--user alice"` or `INCIDENT_RAG_USER`); the user is recorded in the results and the run fingerprint. The committed records are listed under [Evaluation results](#evaluation-results). | Key and network for the full run; none with `--retrieval-only` or `--validate-only`; an ingested index except for `--validate-only` |
+| `make eval` | Validates the eval set, then runs **both retrieval modes** (`vector`, `hybrid`) over the same questions and prints them side by side: retrieval metrics (hit rate, MRR), then every question through the answer function one call at a time within the rate limits (abstention rate, false-abstention rate, latency, cost, failed calls) and the approximate judge scores. If both modes retrieve identical chunks in the same order for a question, its answer and judgement are reused (and count in both modes' cost and token totals). Writes `data/eval-latest.json` (a `modes` section per mode); exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation and judging for both modes (no API key needed); `ARGS=--fresh` discards saved progress and starts over; `ARGS=--no-cache` bypasses the [answer cache](#answer-cache) for that run (saved progress still resumes first, so combine it with `--fresh` to regenerate every answer; otherwise cached answers cost no tokens, never wait on pacing or the daily budget, are still judged, and are counted in the results with `answer_cache_enabled`); `ARGS="--modes vector"` runs one mode; `ARGS=--validate-only` only validates. A scoring run needs a user (`ARGS="--user alice"` or `INCIDENT_RAG_USER`); the user is recorded in the results and the run fingerprint. The committed records are listed under [Evaluation results](#evaluation-results). | Key and network for the full run; none with `--retrieval-only` or `--validate-only`; an ingested index except for `--validate-only` |
+| `make clear-cache` | Deletes `data/answer-cache/` (the [answer cache](#answer-cache)) and nothing else: not the source-text cache, the index, telemetry or eval progress. | Nothing |
 | `make test` | Runs pytest and strict mypy. Provider calls are mocked. | Nothing (offline) |
 | `make hooks` | Makes git run `make test` before every push (once per clone). | Nothing |
 
@@ -88,6 +89,7 @@ Set variables in `.env` (copy [`.env.example`](.env.example)) or in the environm
 | `OPENAI_API_KEY` | Generation provider key; with the default base URL this is a [Groq](https://console.groq.com/keys) key (required for `ask`, `ui`) | none |
 | `OPENAI_BASE_URL` | OpenAI-compatible generation endpoint | `https://api.groq.com/openai/v1` |
 | `OPENAI_GENERATION_MODEL` | Answer-generation model | `openai/gpt-oss-120b` |
+| `ANSWER_CACHE` | `off` (also `0` or `false`, case-insensitive) disables reading and writing the [answer cache](#answer-cache); anything else or unset leaves it on | on |
 | `OPENAI_MAX_RETRIES` | Retries for 429 and transient server errors (honours `Retry-After`) | `4` |
 | `EVAL_REQUESTS_PER_MINUTE` | Eval pacing: requests in any one-minute window | `20` |
 | `EVAL_TOKENS_PER_MINUTE` | Eval pacing: tokens in any one-minute window (reported usage, else characters ÷ 4) | `6000` |
@@ -123,6 +125,25 @@ The index records the embedding model it was built with. If you change
 Chunking and top-k are fixed: five chunks are returned; documents are split
 into 1,000-character chunks with 200 characters of overlap. The retrieval mode
 is the only swappable setting.
+
+### Answer cache
+
+After permitted retrieval, the pipeline looks up the exact generation request
+(question, formatted evidence, model, endpoint and system prompt). A hit reuses the
+stored provider response: no provider call, 0 tokens, `$0.000000` cost, and the
+metrics line ends with `· Cached (no provider call)`. Retrieval and Access control
+still run on every question, and the answer is validated again on a hit, so a cached
+answer is never reused across Users with different permitted evidence or after a
+corpus, prompt or model change. Model abstentions are cached; provider failures and
+blank responses are not.
+
+Entries are hash-named JSON files in `data/answer-cache/` (gitignored, created
+owner-only where supported) holding the answer text and token usage, never the
+question, User or API key. There is no expiry or size limit: `make clear-cache` empties
+it, and `ANSWER_CACHE=off` bypasses it, which regression reruns and live smoke tests
+should use to observe fresh generation. An unreadable or corrupt cache falls back to
+generation with a sanitized warning in the trace. In a trace, a hit shows
+`pipeline.generation` skipped with reason `cache_hit`.
 
 ### Shared-pipeline access control
 

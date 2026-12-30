@@ -6,7 +6,7 @@ from urllib.parse import unquote
 
 import pytest
 
-from incident_rag.paths import SOURCE_CACHE_DIR, VECTOR_STORE_DIR
+from incident_rag.paths import ANSWER_CACHE_DIR, SOURCE_CACHE_DIR, VECTOR_STORE_DIR
 
 
 def test_local_data_paths_are_under_project_data_directory() -> None:
@@ -14,6 +14,7 @@ def test_local_data_paths_are_under_project_data_directory() -> None:
 
     assert SOURCE_CACHE_DIR == data_dir / "cache"
     assert VECTOR_STORE_DIR == data_dir / "chroma"
+    assert ANSWER_CACHE_DIR == data_dir / "answer-cache"
 
 
 SCRATCH_DIR = Path(__file__).resolve().parents[1] / ".scratch"
@@ -248,3 +249,22 @@ def test_glossary_defines_each_term_once() -> None:
 
     duplicates = sorted({term for term in terms if terms.count(term) > 1})
     assert not duplicates, f"terms defined more than once: {duplicates}"
+
+
+def test_make_clear_cache_removes_only_the_answer_cache(tmp_path: Path) -> None:
+    (tmp_path / "Makefile").write_text((ROOT / "Makefile").read_text(encoding="utf-8"), encoding="utf-8")
+    kept = [
+        tmp_path / "data" / "cache" / "source.md",
+        tmp_path / "data" / "chroma" / "index.bin",
+        tmp_path / "data" / "telemetry" / "trace.jsonl",
+        tmp_path / "data" / "eval-progress.json",
+    ]
+    cached = tmp_path / "data" / "answer-cache" / "entry.json"
+    for path in [*kept, cached]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+
+    subprocess.run(["make", "clear-cache"], cwd=tmp_path, check=True, capture_output=True)
+
+    assert not cached.parent.exists()
+    assert all(path.read_text(encoding="utf-8") == "x" for path in kept)

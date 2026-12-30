@@ -47,6 +47,7 @@ def answer_to_dict(result: pipeline.AnswerResult) -> dict[str, Any]:
         "generation_seconds": result.generation_seconds,
         "cost_usd": result.cost_usd,
         "total_tokens": result.total_tokens,
+        "cached": result.cached,
         "citations": [_citation_dict(c) for c in result.citations],
         "retrieved_chunks": [chunk_to_dict(c) for c in result.retrieved_chunks],
     }
@@ -63,6 +64,7 @@ def answer_from_dict(data: dict[str, Any]) -> pipeline.AnswerResult:
         generation_seconds=data["generation_seconds"],
         cost_usd=data["cost_usd"],
         total_tokens=data["total_tokens"],
+        cached=bool(data.get("cached", False)),
     )
 
 

@@ -69,6 +69,12 @@ presented as a successful answer.
 **False abstention** — An Abstention on an answerable eval question. The answer-level
 eval reports its rate over answerable questions.
 
+**Answer cache** — The local store of successful generation responses in
+`data/answer-cache/`, keyed by the exact generation request (question, formatted
+evidence, model, endpoint and system prompt). It is consulted after permitted retrieval,
+so Access control always runs first. A reused response is a cache hit (never a
+provider call) and a new generation is a cache miss.
+
 **Judge** — The approximate LLM pass (`JUDGE_MODEL`) that scores each non-abstained
 answer once for correctness and faithfulness, 0 to 2. Its scores are labelled
 approximate and never decide the default Retrieval mode.

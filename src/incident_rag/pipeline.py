@@ -19,8 +19,9 @@ from chromadb.api.types import Where
 from chromadb.errors import NotFoundError
 from fastembed import TextEmbedding
 from openai import OpenAI
+from openai.types.chat import ChatCompletionMessageParam
 
-from incident_rag import telemetry
+from incident_rag import answer_cache, telemetry
 from incident_rag.corpus import MANIFEST_PATH, evaluate_corpus, load_manifest
 from incident_rag.paths import VECTOR_STORE_DIR
 
@@ -103,14 +104,16 @@ class AnswerResult:
     cost_usd: float | None = None  # None means unavailable, never zero.
     total_tokens: int | None = None  # Provider-reported usage; None when not reported.
     retrieval_mode: str = DEFAULT_RETRIEVAL_MODE
+    cached: bool = False
 
 
 def format_metrics(result: AnswerResult) -> str:
     cost = "unavailable" if result.cost_usd is None else f"${result.cost_usd:.6f}"
+    marker = " · Cached (no provider call)" if result.cached else ""
     return (
         f"Latency: {result.latency_seconds:.2f} s "
         f"(retrieval {result.retrieval_seconds:.2f} s, "
-        f"generation {result.generation_seconds:.2f} s) · Estimated cost: {cost}"
+        f"generation {result.generation_seconds:.2f} s) · Estimated cost: {cost}{marker}"
     )
 
 
@@ -731,9 +734,85 @@ def index_identity() -> dict[str, object]:
     }
 
 
+def _generation_request(
+    question: str, chunks: list[RetrievedChunk]
+) -> tuple[str, str, list[ChatCompletionMessageParam]]:
+    messages: list[ChatCompletionMessageParam] = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": (
+                f"Question:\n{question}\n\n"
+                f"Retrieved evidence:\n{_format_evidence(chunks)}"
+            ),
+        },
+    ]
+    base_url = os.getenv("OPENAI_BASE_URL", DEFAULT_GENERATION_BASE_URL)
+    return base_url, generation_model(), messages
+
+
+def answer_is_cached(
+    question: str, chunks: list[RetrievedChunk], use_cache: bool = True
+) -> bool:
+    """Whether answering these chunks would be a cache hit; touches no telemetry or provider."""
+    if not use_cache or not answer_cache.enabled():
+        return False
+    try:
+        return answer_cache.load(answer_cache.request_key(*_generation_request(question, chunks))) is not None
+    except answer_cache.CacheError:
+        return False
+
+
+def _skip_cache_stage(stage: str) -> None:
+    telemetry.event(
+        "operation.skipped",
+        operation_name=stage,
+        attributes={"reason": "not_applicable"},
+    )
+
+
+def _cache_warning(stage: str) -> None:
+    telemetry.event(
+        "operation.diagnostic",
+        operation_name=stage,
+        attributes={"reason": "cache_unavailable"},
+    )
+
+
+def _cache_lookup(key: str) -> tuple[answer_cache.CachedGeneration | None, bool]:
+    """Look up a stored generation; a cache failure is a miss with one warning.
+
+    Returns the stored generation and whether the lookup failed.
+    """
+    with telemetry.operation("pipeline.cache_lookup"):
+        try:
+            return answer_cache.load(key), False
+        except answer_cache.CacheError:
+            _cache_warning("pipeline.cache_lookup")
+            return None, True
+
+
+def _cache_write(
+    key: str, model: str, answer: str, usage: Any, warn: bool = True
+) -> None:
+    """Store a generation; a write failure never changes the answer.
+
+    `warn` is False when the lookup already warned, so one answer yields one warning.
+    """
+    with telemetry.operation("pipeline.cache_write"):
+        try:
+            answer_cache.store(key, model, answer, usage)
+        except Exception:
+            if warn:
+                _cache_warning("pipeline.cache_write")
+
+
 @telemetry.traced("pipeline.answer")
 def answer_question(
-    question: str, mode: str | None = None, user: str | None = None
+    question: str,
+    mode: str | None = None,
+    user: str | None = None,
+    use_cache: bool = True,
 ) -> AnswerResult:
     """Answer independently using only evidence permitted for this user."""
     if not question.strip():
@@ -778,52 +857,74 @@ def answer_question(
             retrieval_mode=mode,
         )
 
-    model = generation_model()
+    base_url, model, messages = _generation_request(question, chunks)
+    cache_on = use_cache and answer_cache.enabled()
+    key = answer_cache.request_key(base_url, model, messages) if cache_on else ""
+    cached: answer_cache.CachedGeneration | None = None
+    lookup_failed = False
+    if cache_on:
+        cached, lookup_failed = _cache_lookup(key)
+    else:
+        _skip_cache_stage("pipeline.cache_lookup")
+    response: Any = None
+    usage: Any = None
+
+    if cached is not None:
+        finished = time.perf_counter()
+        telemetry.event(
+            "operation.skipped",
+            operation_name="pipeline.generation",
+            attributes={"reason": "cache_hit"},
+        )
+        cost_usd: float | None = 0.0
+        total_tokens: int | None = 0
+    else:
+        try:
+            with telemetry.operation("pipeline.generation") as generation_span:
+                response = _generation_client(
+                    OpenAI, base_url, os.getenv("OPENAI_API_KEY"), _max_retries()
+                ).chat.completions.create(model=model, messages=messages)
+                finished = time.perf_counter()
+                usage = getattr(response, "usage", None)
+                cost_usd = _estimated_cost(usage, model)
+                total_tokens = _total_tokens(usage)
+                generation_span.set_attributes(
+                    {"cost_usd": cost_usd, "generation_tokens": total_tokens}
+                )
+        except BaseException:
+            _record_skipped_stages(
+                ("pipeline.response_validation", "pipeline.cache_write"),
+                "upstream_failure",
+            )
+            raise
 
     try:
-        with telemetry.operation("pipeline.generation") as generation_span:
-            response = _generation_client(
-                OpenAI,
-                os.getenv("OPENAI_BASE_URL", DEFAULT_GENERATION_BASE_URL),
-                os.getenv("OPENAI_API_KEY"),
-                _max_retries(),
-            ).chat.completions.create(
-                model=model,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Question:\n{question}\n\n"
-                            f"Retrieved evidence:\n{_format_evidence(chunks)}"
-                        ),
-                    },
-                ],
-            )
-            finished = time.perf_counter()
-            usage = getattr(response, "usage", None)
-            cost_usd = _estimated_cost(usage, model)
-            total_tokens = _total_tokens(usage)
-            generation_span.set_attributes(
-                {"cost_usd": cost_usd, "generation_tokens": total_tokens}
-            )
+        with telemetry.operation("pipeline.response_validation") as validation_span:
+            if cached is not None:
+                content: str | None = cached.answer
+            else:
+                if not response.choices:
+                    raise RuntimeError("Generation provider returned no choices")
+                content = response.choices[0].message.content
+            if content is None or not content.strip():
+                raise RuntimeError("Generation provider returned no answer")
+            answer = content.strip()
+            cited = _cited_sources(answer, _unique_citations(chunks))
+            abstained = ABSTENTION_TOKEN in answer or not cited
+            if abstained:
+                validation_span.set_outcome("abstained")
     except BaseException:
-        _record_skipped_stages(
-            ("pipeline.response_validation",), "upstream_failure"
-        )
+        _record_skipped_stages(("pipeline.cache_write",), "upstream_failure")
         raise
-
-    with telemetry.operation("pipeline.response_validation") as validation_span:
-        if not response.choices:
-            raise RuntimeError("Generation provider returned no choices")
-        content = response.choices[0].message.content
-        if content is None or not content.strip():
-            raise RuntimeError("Generation provider returned no answer")
-        answer = content.strip()
-        cited = _cited_sources(answer, _unique_citations(chunks))
-        abstained = ABSTENTION_TOKEN in answer or not cited
-        if abstained:
-            validation_span.set_outcome("abstained")
+    if cached is not None or not cache_on:
+        telemetry.event(
+            "operation.skipped",
+            operation_name="pipeline.cache_write",
+            attributes={"reason": "cache_hit" if cached is not None else "not_applicable"},
+        )
+    else:
+        _cache_write(key, model, answer, usage, warn=not lookup_failed)
+    telemetry.set_current_attributes({"answer_cached": cached is not None})
     telemetry.set_current_attributes(
         {"answer_cost_usd": cost_usd, "answer_tokens": total_tokens}
     )
@@ -839,6 +940,7 @@ def answer_question(
             cost_usd=cost_usd,
             total_tokens=total_tokens,
             retrieval_mode=mode,
+            cached=cached is not None,
         )
     return AnswerResult(
         answer=answer,
@@ -851,4 +953,5 @@ def answer_question(
         cost_usd=cost_usd,
         total_tokens=total_tokens,
         retrieval_mode=mode,
+        cached=cached is not None,
     )

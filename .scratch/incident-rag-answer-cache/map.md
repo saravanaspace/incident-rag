@@ -10,6 +10,8 @@ Source: [answer cache spec](./spec.md), from GitHub issue #24.
 | [02: Trace, disable, clear and safely recover the Answer cache](./issues/02-observe-control-and-recover-cache.md) | 01 | Cache telemetry, the `ANSWER_CACHE` off switch, `make clear-cache`, and fallback to generation on cache failure. | [pipeline.py](../../src/incident_rag/pipeline.py), [telemetry.py](../../src/incident_rag/telemetry.py), [Makefile](../../Makefile), [test_pipeline.py](../../tests/test_pipeline.py), [test_project.py](../../tests/test_project.py), [verification](../../docs/agents/verification.md) |
 | [03: Reuse cached answers in answer evaluation](./issues/03-reuse-cached-answers-in-evaluation.md) | 01, 02 | Cached answers in `make eval` that skip pacing, plus `--no-cache` and cached counts in results. | [eval.py](../../src/incident_rag/eval.py), [eval_progress.py](../../src/incident_rag/eval_progress.py), [test_eval.py](../../tests/test_eval.py), [README](../../README.md) |
 
+All three tickets are resolved.
+
 ## Working the frontier
 
 - Start with ticket 01. Tickets 02 and 03 follow in order and can be built later.

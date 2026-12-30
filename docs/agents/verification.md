@@ -57,7 +57,11 @@ The full `make eval` is slow and may exceed one day's free-tier token budget; re
 
 Save a screenshot under `docs/evidence/`, stop any server you started, and never commit `.env`, cached source text or the index.
 
-LLM answers vary between runs. Before calling a changed answer a regression, rerun the previous commit on the same question.
+Run regression reruns and live smoke tests with `ANSWER_CACHE=off` so they observe fresh generation rather than a stored answer; `make clear-cache` empties the Answer cache.
+
+**Answer cache check:** ask the same question twice with `make ask`. The second answer must end its metrics line with `Cached (no provider call)`, show `$0.000000` and a much lower generation latency, and `make trace ID=<id>` must show `pipeline.generation` skipped with `cache_hit`. Repeat the Access-control smoke check as alice, bob and no User; outcomes must be unchanged. Record whether the provider was live or mocked.
+
+LLM answers vary between runs. Before calling a changed answer a regression, rerun the previous commit on the same question with `ANSWER_CACHE=off`.
 
 ## Observability acceptance
 
