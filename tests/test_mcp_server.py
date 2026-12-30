@@ -230,7 +230,7 @@ async def test_list_postmortems_denies_a_user_with_no_permitted_entries(
 
 @pytest.mark.anyio
 async def test_list_postmortems_rejects_bad_paging_and_cannot_switch_users(
-    listing_manifest: Path,
+    listing_manifest: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     async with Client(create_server(user="alice")) as client:
         invalid_limit = await client.call_tool(
@@ -243,26 +243,50 @@ async def test_list_postmortems_rejects_bad_paging_and_cannot_switch_users(
             and record["operation"] == "mcp.list_postmortems"
         ]
         attempted_override = await client.call_tool(
-            "list_postmortems", {"user": "bob"}
+            "list_postmortems", {"user": "SENTINEL user"}
         )
 
+    stderr = capsys.readouterr().err
     assert invalid_limit.is_error is True
     assert invalid_trace_outcomes == ["error"]
     assert isinstance(invalid_limit.content[0], TextContent)
-    assert "limit" in invalid_limit.content[0].text.lower()
-    assert attempted_override.is_error is True or (
-        attempted_override.structured_content is not None
-        and attempted_override.structured_content["total"] == 3
+    assert invalid_limit.content[0].text == "limit must be an integer from 1 to 100."
+    assert attempted_override.is_error is True
+    assert isinstance(attempted_override.content[0], TextContent)
+    assert attempted_override.content[0].text == (
+        "Only filter, limit, and offset are valid arguments."
     )
-    if attempted_override.is_error:
-        assert isinstance(attempted_override.content[0], TextContent)
-        assert "Restricted incident" not in attempted_override.content[0].text
-    else:
-        assert attempted_override.structured_content is not None
-        assert all(
-            item["title"] != "Restricted incident"
-            for item in attempted_override.structured_content["postmortems"]
-        )
+    assert "SENTINEL user" not in stderr
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"offset": -1}, "offset must be a non-negative integer."),
+        ({"filter": 42}, "filter must be a string or null."),
+        (
+            {"limit": "SENTINEL private"},
+            "limit must be an integer from 1 to 100.",
+        ),
+    ],
+)
+async def test_list_postmortems_returns_fixed_validation_errors(
+    listing_manifest: Path,
+    arguments: dict[str, Any],
+    message: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with Client(create_server(user="alice")) as client:
+        result = await client.call_tool("list_postmortems", arguments)
+
+    assert result.is_error is True
+    assert isinstance(result.content[0], TextContent)
+    assert result.content[0].text == message
+    assert "SENTINEL private" not in result.content[0].text
+    stderr = capsys.readouterr().err
+    assert message in stderr
+    assert "SENTINEL private" not in stderr
 
 
 @pytest.mark.anyio

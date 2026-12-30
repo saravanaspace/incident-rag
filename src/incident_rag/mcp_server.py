@@ -47,6 +47,12 @@ SERVER_INSTRUCTIONS = (
     "version are available."
 )
 
+_LIST_ARGUMENT_NAMES = frozenset({"filter", "limit", "offset"})
+_LIST_LIMIT_MIN = 1
+_LIST_LIMIT_MAX = 100
+_LIST_LIMIT_DEFAULT = 25
+_LIST_OFFSET_DEFAULT = 0
+
 
 class _CallTracingMiddleware:
     def __init__(self, user: str | None) -> None:
@@ -64,6 +70,14 @@ class _CallTracingMiddleware:
             {"user_present": bool(self._user)},
             expose_id=True,
         ) as span:
+            validation_error = _validate_list_arguments(params.get("arguments"))
+            if validation_error is not None:
+                print(f"error: {validation_error}", file=sys.stderr)
+                span.set_outcome("error")
+                return CallToolResult(
+                    content=[TextContent(type="text", text=validation_error)],
+                    is_error=True,
+                )
             result = await call_next(ctx)
             failed, is_denied = _tool_result_error(result)
             if failed:
@@ -71,6 +85,25 @@ class _CallTracingMiddleware:
             else:
                 span.set_outcome("success")
             return result
+
+
+def _validate_list_arguments(arguments: object) -> str | None:
+    if arguments is None:
+        return None
+    if not isinstance(arguments, dict):
+        return "Arguments must be an object with only filter, limit, and offset."
+    if set(arguments) - _LIST_ARGUMENT_NAMES:
+        return "Only filter, limit, and offset are valid arguments."
+    filter_value = arguments.get("filter")
+    if filter_value is not None and not isinstance(filter_value, str):
+        return "filter must be a string or null."
+    limit = arguments.get("limit", _LIST_LIMIT_DEFAULT)
+    if type(limit) is not int or not _LIST_LIMIT_MIN <= limit <= _LIST_LIMIT_MAX:
+        return "limit must be an integer from 1 to 100."
+    offset = arguments.get("offset", _LIST_OFFSET_DEFAULT)
+    if type(offset) is not int or offset < 0:
+        return "offset must be a non-negative integer."
+    return None
 
 
 def _tool_result_error(result: HandlerResult) -> tuple[bool, bool]:
@@ -124,11 +157,17 @@ def create_server(user: str | None = None) -> MCPServer:
             str | None, Field(description="Case-insensitive substring in title or company.")
         ] = None,
         limit: Annotated[
-            int, Field(ge=1, le=100, description="Maximum entries to return.")
-        ] = 25,
+            int,
+            Field(
+                ge=_LIST_LIMIT_MIN,
+                le=_LIST_LIMIT_MAX,
+                description="Maximum entries to return.",
+            ),
+        ] = _LIST_LIMIT_DEFAULT,
         offset: Annotated[
-            int, Field(ge=0, description="Number of matching entries to skip.")
-        ] = 0,
+            int,
+            Field(ge=0, description="Number of matching entries to skip."),
+        ] = _LIST_OFFSET_DEFAULT,
     ) -> PostmortemListResult:
         """List permitted Postmortems with title, company, and source URL."""
         try:
