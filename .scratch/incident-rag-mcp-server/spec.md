@@ -1,6 +1,6 @@
 # Incident RAG: MCP server for AI agents
 
-**Status:** Spec drafted (2026-12-30); test seams confirmed by the user. Not yet split into issues; nothing is implemented.
+**Status:** Split into three implementation tickets (2026-12-30); test seams and ticket breakdown confirmed by the user. See the [issue map](./map.md). Nothing is implemented.
 **Triage:** ready-for-agent
 **Source:** GitHub issue [#25 "add mcp server"](https://github.com/saravanaspace/incident-rag/issues/25). The issue has no body; its one comment, from the owner, says: "create a mcp support for this application so AI agents can connect to this app and get details about postmortems".
 **Scope:** A local MCP server, run over stdio, through which an agent host can search, ask about and list the Postmortems visible to one simulated User. It adds a fourth caller of the shared pipeline and one small shared pipeline function. It does not change corpus eligibility, chunking, Retrieval modes, ranking, the evidence prompt, Abstention rules, Access control, the Answer cache, the Judge or evaluation.
@@ -121,6 +121,7 @@ The server acts as one simulated User, chosen when it starts (`--user` or `INCID
 
 - The test seams are confirmed: the MCP protocol boundary in memory as the one seam, with one stdio subprocess check and a manual live smoke test as supporting checks.
 - The user was shown the planned scope and left every change blank, so it stands: stdio only, one simulated User fixed per server process, three read-only tools that are thin adapters over the shared pipeline, and no full-text document tool.
+- The user approved three vertical slices: connect and list first, then search and ask independently, each blocked only by the first ticket. Intermediate deliveries expose only implemented tools, without placeholders; the completed feature exposes exactly three. Each ticket includes its own tests, documentation and smoke evidence. Whichever of search or ask lands last verifies the final three-tool contract and complete smoke matrix.
 
 ## Out of Scope
 
