@@ -1,6 +1,6 @@
 # Incident RAG: Answer cache for repeated questions
 
-**Status:** Spec drafted (2026-12-30); test seams confirmed by the user. Not yet broken into issues or implemented.
+**Status:** Spec drafted (2026-12-30); test seams confirmed by the user. Split into issues 01–03 (see the [issue map](./map.md)); none implemented yet.
 **Triage:** ready-for-agent
 **Source:** GitHub issue [#24 "add caching"](https://github.com/saravanaspace/incident-rag/issues/24). The issue has no body; the goal, from the user, is to cache in order to save cost and reduce latency.
 **Scope:** A local cache of generation results for the shared pipeline, used by the CLI, the UI and answer-level evaluation. It does not change corpus eligibility, chunking, Retrieval modes, ranking, the evidence prompt, Abstention rules, Access control or Judge scoring.
