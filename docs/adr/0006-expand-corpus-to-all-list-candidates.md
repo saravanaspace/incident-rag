@@ -15,16 +15,18 @@ requested all viable entries to increase corpus size and publisher diversity.
   across categories without a per-company cap.
 - Keep candidates separate from the reviewed manifest. Add only unique sources
   with valid metadata and usable English Markdown or HTML-to-Markdown content.
-- Exclude sources known not to be postmortems, such as RFC 789, Wikipedia
-  articles, and the Valve incident that has no official postmortem. Exclude
-  pages declared in a non-English language.
+- Exclude sources known not to be postmortems: Wikipedia articles (any
+  `wikipedia.org` host), status dashboards reviewed and rejected, RFC 789,
+  a vendor blog post, and bug reports such as the Valve Steam issue (which has
+  no official postmortem) and a Chromium issue. Exclude pages declared in a
+  non-English language.
 - Keep unknown-license source text and the vector index local and uncommitted,
   as required by [ADR 0001](0001-drop-license-eligibility-for-local-prototype.md).
 
 ## Consequences
 
 - A full discovery and ingestion run can take longer and use more local disk and
-  embedding time than the original 30-document corpus.
+  embedding time than the original 26-document corpus (the previous cap was 30).
 - Historical evaluation results describe the prior corpus and are not directly
   comparable to results from the expanded corpus.
 - The ingestion gate no longer rejects a valid corpus for exceeding a size cap.

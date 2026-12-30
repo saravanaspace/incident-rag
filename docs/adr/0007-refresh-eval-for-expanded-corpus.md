@@ -4,8 +4,9 @@
 
 ## Context
 
-The corpus expanded from 30 to 189 approved postmortems, making several
-questions in the original 35-question eval set answerable. The old baseline and
+The corpus expanded from the original 26 postmortems (see `make verify-corpus`
+for the current count), making several questions in the original 35-question
+eval set answerable. The old baseline and
 retrieval comparison are tied to that original set and a 26-document index, so
 changing the set in place would make those results' provenance unclear.
 
@@ -13,10 +14,15 @@ changing the set in place would make those results' provenance unclear.
 
 - Make a 50-question set the default for `make eval`: 27 factual, 14
   cross-document and 9 unanswerable questions.
-- Reclassify four formerly unanswerable questions whose sources are now in the
-  corpus, and add factual and cross-document questions grounded in new sources.
+- Reclassify four formerly unanswerable questions (`u01`–`u04`) whose sources
+  are now in the corpus. They are reissued as factual `f16`–`f19`; the IDs
+  `u01`–`u04` are retired, not reused, so each ID still names one question and
+  category.
+- Add eight factual questions (`f20`–`f27`), four cross-document questions
+  (`x11`–`x14`) and three unanswerable questions (`u11`–`u13`), grounded in
+  new sources or probing details those sources do not state.
 - Preserve the exact original question set as
-  `eval/eval_set_original_26.json`; leave its baseline and comparison records
+  `eval/eval_set_original_35.json`; leave its baseline and comparison records
   unchanged.
 - Record a two-mode retrieval-only result for the expanded set and index. Do
   not imply it measures answer quality, abstention, or judge performance.

@@ -160,7 +160,7 @@ def test_committed_eval_set_is_valid_against_the_manifest() -> None:
 
 
 def test_historical_eval_results_keep_the_original_question_set() -> None:
-    historical_path = Path(__file__).resolve().parents[1] / "eval" / "eval_set_original_26.json"
+    historical_path = Path(__file__).resolve().parents[1] / "eval" / "eval_set_original_35.json"
     historical = evalset.load_eval_set(historical_path)
     historical_hash = hashlib.sha256(historical_path.read_bytes()).hexdigest()
 

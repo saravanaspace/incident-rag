@@ -516,24 +516,6 @@
       ]
     },
     {
-      "title": "CircleCI Platform Status",
-      "company": "CircleCI",
-      "source_url": "https://status.circleci.com/incidents/8rklh3qqckp1",
-      "license": null,
-      "license_url": null,
-      "format": "html",
-      "language": "en",
-      "reuse_policy_covers_text": false,
-      "retrieved_at": "2026-12-30T03:09:07+00:00",
-      "content_sha256": "fc28394019127e9fc4c4187bfe4fa21ece935da22592d7125b7cce68d0e9ec19",
-      "discovery_url": "https://github.com/danluu/post-mortems",
-      "fetch_url": null,
-      "allowed_users": [
-        "alice",
-        "bob"
-      ]
-    },
-    {
       "title": "Summary of the Amazon EC2 DNS Resolution Issues in the Asia Pacific (Seoul) Region (AP-NORTHEAST-2)",
       "company": "Amazon",
       "source_url": "https://aws.amazon.com/message/74876-2/",
@@ -1290,24 +1272,6 @@
       ]
     },
     {
-      "title": "Service Health",
-      "company": "Google",
-      "source_url": "https://status.cloud.google.com/incidents/fmEL9i2fArADKawkZAa2",
-      "license": null,
-      "license_url": null,
-      "format": "html",
-      "language": "en",
-      "reuse_policy_covers_text": false,
-      "retrieved_at": "2026-12-30T03:10:23+00:00",
-      "content_sha256": "d8b3f5763bd46d227adc0dcc3e075035540e25e2ec093b913101ce6487760f54",
-      "discovery_url": "https://github.com/danluu/post-mortems",
-      "fetch_url": null,
-      "allowed_users": [
-        "alice",
-        "bob"
-      ]
-    },
-    {
       "title": "Summary of the Amazon Kinesis Data Streams Service Event in Northern Virginia (US-EAST-1) Region",
       "company": "Amazon",
       "source_url": "https://aws.amazon.com/message/073024/",
@@ -1770,24 +1734,6 @@
       "content_sha256": "11c1a9fa980601ac1a65bca80cb1f1eb5299f83a504f786ec4848277e38de4b8",
       "discovery_url": "https://github.com/danluu/post-mortems",
       "fetch_url": null,
-      "allowed_users": [
-        "alice",
-        "bob"
-      ]
-    },
-    {
-      "title": "Issue 165171 - \n chromium -\n \n Incorrect SyncDataType parsing for throttled types causes chrome to crash - \n An open-source project to help move the web forward. - Google Project Hosting",
-      "company": "Google",
-      "source_url": "http://code.google.com/p/chromium/issues/detail?id=165171",
-      "license": null,
-      "license_url": null,
-      "format": "html",
-      "language": "en",
-      "reuse_policy_covers_text": false,
-      "retrieved_at": "2026-12-30T03:11:25+00:00",
-      "content_sha256": "38102ca1cefa400377433c734864483149204a12c58fce452a6a2614e53d2773",
-      "discovery_url": "https://github.com/danluu/post-mortems",
-      "fetch_url": "https://web.archive.org/web/20151008061104/http://code.google.com/p/chromium/issues/detail?id=165171",
       "allowed_users": [
         "alice",
         "bob"
@@ -2874,24 +2820,6 @@
       ]
     },
     {
-      "title": "Mars Climate Orbiter - Wikipedia",
-      "company": "NASA",
-      "source_url": "https://en.wikipedia.org/wiki/Mars_Climate_Orbiter",
-      "license": null,
-      "license_url": null,
-      "format": "html",
-      "language": "en",
-      "reuse_policy_covers_text": false,
-      "retrieved_at": "2026-12-30T03:14:25+00:00",
-      "content_sha256": "3cf185306d754fe8a00bb0ccd0c659e6d2bed25825d0d486fbdcf1ccceec6a08",
-      "discovery_url": "https://github.com/danluu/post-mortems",
-      "fetch_url": null,
-      "allowed_users": [
-        "alice",
-        "bob"
-      ]
-    },
-    {
       "title": "What really happened on Mars? -- Authoritative Account",
       "company": "NASA",
       "source_url": "https://research.microsoft.com/en-us/um/people/mbj/Mars_Pathfinder/Authoritative_Account.html",
@@ -3280,24 +3208,6 @@
       "reuse_policy_covers_text": false,
       "retrieved_at": "2026-12-30T03:16:56+00:00",
       "content_sha256": "a94255371e6d48e6f4bbaef3e059279381c747b062105481e1cd3eb396f5919f",
-      "discovery_url": "https://github.com/danluu/post-mortems",
-      "fetch_url": null,
-      "allowed_users": [
-        "alice",
-        "bob"
-      ]
-    },
-    {
-      "title": "Moved ~/.local/share/steam. Ran steam. It deleted everything on system owned by user. #3671",
-      "company": "Valve",
-      "source_url": "https://github.com/valvesoftware/steam-for-linux/issues/3671",
-      "license": null,
-      "license_url": null,
-      "format": "html",
-      "language": "en",
-      "reuse_policy_covers_text": false,
-      "retrieved_at": "2026-12-30T03:16:59+00:00",
-      "content_sha256": "6efe134cfe802cddcb0eb7d20183888c8dbbd9c5912d41fb6555e5a977dfb48b",
       "discovery_url": "https://github.com/danluu/post-mortems",
       "fetch_url": null,
       "allowed_users": [

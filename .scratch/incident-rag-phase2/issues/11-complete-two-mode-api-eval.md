@@ -1,6 +1,6 @@
 # 11: Complete the two-mode API-backed eval and revisit the default mode
 
-**What to build:** A complete `make eval` run (answer and judge passes for both modes) on the historical 35-question eval set at `eval/eval_set_original_26.json`, committed as the comparison record, spread over as many days of free-tier budget as it needs (rerun resumes saved progress). Follow-up to tickets 09 and 10.
+**What to build:** A complete `make eval` run (answer and judge passes for both modes) on the historical 35-question eval set at `eval/eval_set_original_35.json`, committed as the comparison record, spread over as many days of free-tier budget as it needs (rerun resumes saved progress). Follow-up to tickets 09 and 10.
 
 **Blocked by:** none
 
@@ -20,7 +20,7 @@ failures, but are not a substitute for the complete real comparison.
 
 2026-12-30: The default eval set now covers the expanded corpus. This ticket
 continues to target the historical set and hash `e0525d2e…`; pass
-`--path eval/eval_set_original_26.json` when resuming it.
+`--path eval/eval_set_original_35.json` when resuming it.
 
 2026-11-30 partial run with a new Groq key: vector is complete (35 answers, 22
 judgements). Hybrid has 24 of 35 answers and 22 judgements; x08–x10 and u01–u08

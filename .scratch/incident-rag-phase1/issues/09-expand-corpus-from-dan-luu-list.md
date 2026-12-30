@@ -16,14 +16,18 @@
 
 ## Answer
 
-Added 159 new unique sources from the reviewed discovery batch, bringing the
-manifest and local index to 189 documents across 76 company labels (56 labels
-were not present in the original 30-document corpus). `make verify-corpus`
-reports 189 approved documents: 6 with recorded licenses and 183 with
-unverified reuse terms. Two changed source pages were reconciled to their
-ingested local-cache hashes and retrieval times.
+Added unique sources from the reviewed discovery batch, bringing the manifest
+and local index to the count `make verify-corpus` reports (the original corpus
+had 26 documents; the previous cap was 30). Five entries that are not
+postmortems were pruned after review: the Mars Climate Orbiter Wikipedia
+article, the Valve Steam and Chromium bug reports, and two status-dashboard
+pages (CircleCI, Google) that an earlier review had rejected. Discovery now
+excludes them again, and excludes any `wikipedia.org` page. The 26 original
+entries are unchanged. `make verify-corpus` reports 184 approved documents: 6
+with recorded licenses and 178 with unverified reuse terms. A second
+`make ingest` leaves the index unchanged.
 
-The first `make ingest` indexed 159 documents (3,240 chunks); the second
-reported all 189 unchanged and removed none. `make test` passed (359 tests),
-including strict mypy. Manual CLI access checks produced an alice cited answer,
-a bob access denial, and a no-user abstention without generation.
+Discovery excludes known non-postmortems and pages declared non-English, and
+`make test` passes (364 tests), including strict mypy. Manual CLI checks gave
+alice and bob a cited answer and a no-user abstention without generation; the
+restricted-document denial for bob is covered by `tests/test_corpus.py`.

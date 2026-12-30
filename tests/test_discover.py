@@ -42,8 +42,8 @@ def test_parse_list_reads_entries_and_skips_non_postmortem_sections() -> None:
     ]
 
 
-def test_select_diverse_round_robins_without_dropping_company_entries() -> None:
-    selected = discover.select_diverse(discover.parse_list(LISTING))
+def test_order_round_robin_alternates_categories_without_dropping_company_entries() -> None:
+    selected = discover.order_round_robin(discover.parse_list(LISTING))
     assert [e.url for e in selected] == [
         "https://acme.example/a",
         "https://beta.example/a",
@@ -65,14 +65,8 @@ def test_html_to_markdown_extracts_article_text() -> None:
 
 
 def test_discovery_accepts_english_and_skips_declared_or_obvious_other_languages() -> None:
-    english = discover.FetchedSource(
-        "<html lang='en-US'><article>Details</article></html>",
-        corpus.SourceFormat.HTML,
-    )
-    korean = discover.FetchedSource(
-        "<html lang='ko-KR'><article>세부 정보</article></html>",
-        corpus.SourceFormat.HTML,
-    )
+    english = discover.FetchedSource("Details", corpus.SourceFormat.HTML, "en-US")
+    korean = discover.FetchedSource("세부 정보", corpus.SourceFormat.HTML, "ko-KR")
     french = discover.FetchedSource("<p>Détails</p>", corpus.SourceFormat.HTML, "fr")
 
     assert discover.is_english_source(english, "English incident report")
@@ -82,6 +76,12 @@ def test_discovery_accepts_english_and_skips_declared_or_obvious_other_languages
         discover.FetchedSource("<p>세부 정보</p>", corpus.SourceFormat.HTML),
         "서울 리전의 이슈 요약",
     )
+
+
+def test_declared_html_language_reads_the_html_lang_attribute() -> None:
+    assert discover.declared_html_language("<html lang='ko-KR'><p>x</p></html>") == "ko-KR"
+    assert discover.declared_html_language("<html lang=' '><p>x</p></html>") is None
+    assert discover.declared_html_language("<p>no html tag</p>") is None
 
 
 def test_discovered_candidate_is_unreviewed_with_unknown_license() -> None:
@@ -278,7 +278,7 @@ def test_discovery_keeps_fetches_unchanged_when_telemetry_is_unavailable(
 
     monkeypatch.setattr(discover, "fetch", fake_fetch)
     monkeypatch.setattr(discover, "parse_list", lambda _: [entry])
-    monkeypatch.setattr(discover, "select_diverse", lambda entries: entries)
+    monkeypatch.setattr(discover, "order_round_robin", lambda entries: entries)
     if telemetry_mode == "disabled":
         monkeypatch.setenv("INCIDENT_RAG_TELEMETRY_ENABLED", "false")
         monkeypatch.setenv("INCIDENT_RAG_LOG_LEVEL", "invalid")
@@ -349,9 +349,13 @@ def test_discovery_skips_known_non_postmortem_sources(
 ) -> None:
     excluded = [
         "https://en.wikipedia.org/wiki/Northeast_blackout_of_2003",
-        "https://en.wikipedia.org/wiki/Cluster_%28spacecraft%29?oldid=217305667",
+        "https://en.wikipedia.org/wiki/Mars_Climate_Orbiter",
         "https://datatracker.ietf.org/doc/html/rfc789.html",
         "https://blog.thousandeyes.com/steam-outage-monitor-data-center-connectivity/",
+        "https://github.com/valvesoftware/steam-for-linux/issues/3671",
+        "http://code.google.com/p/chromium/issues/detail?id=165171",
+        "https://status.circleci.com/incidents/8rklh3qqckp1",
+        "https://status.cloud.google.com/incidents/fmEL9i2fArADKawkZAa2",
     ]
     non_english = "https://foreign.example/postmortem"
     good = "https://good.example/postmortem"
@@ -369,10 +373,9 @@ def test_discovery_skips_known_non_postmortem_sources(
             return discover.FetchedSource("list", corpus.SourceFormat.MARKDOWN)
         if url == non_english:
             return discover.FetchedSource(
-                "<html lang='ko'><article><h1>Outage</h1><p>"
-                + "incident " * 200
-                + "</p></article></html>",
+                "<article><h1>Outage</h1><p>" + "incident " * 200 + "</p></article>",
                 corpus.SourceFormat.HTML,
+                "ko",
             )
         return discover.FetchedSource(
             "<article><h1>Outage</h1><p>" + "incident " * 200 + "</p></article>",
@@ -417,6 +420,16 @@ def test_fetch_preserves_the_upstream_format(
     source = discover.fetch(url)
     assert source.format == source_format
     assert source.text == "# Outage\n\nIncident details.\n"
+
+
+def test_fetch_records_the_declared_html_language(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = _Response("text/html")
+    response.seek(0)
+    response.truncate()
+    response.write(b"<html lang='ko'><body>x</body></html>")
+    response.seek(0)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout: response)
+    assert discover.fetch("https://example.com/outage").language == "ko"
 
 
 def test_fetch_rejects_unsupported_content_instead_of_labelling_it_html(

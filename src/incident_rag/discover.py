@@ -37,12 +37,16 @@ LIST_URL = "https://raw.githubusercontent.com/danluu/post-mortems/master/README.
 CANDIDATES_PATH = DATA_DIR / "corpus-candidates.json"
 MIN_TEXT_CHARS = 1_500
 SKIPPED_CATEGORIES = {"Table of Contents", "Other lists of postmortems", "Analysis", "Contributors"}
+# Reviewed and rejected: status dashboards, an RFC, a vendor blog and bug reports.
 EXCLUDED_URLS = {
-    "https://en.wikipedia.org/wiki/Northeast_blackout_of_2003",
-    "https://en.wikipedia.org/wiki/Cluster_%28spacecraft%29?oldid=217305667",
+    "https://status.circleci.com/incidents/8rklh3qqckp1",
+    "https://status.cloud.google.com/incidents/fmEL9i2fArADKawkZAa2",
     "https://datatracker.ietf.org/doc/html/rfc789.html",
     "https://blog.thousandeyes.com/steam-outage-monitor-data-center-connectivity/",
+    "https://github.com/valvesoftware/steam-for-linux/issues/3671",
+    "http://code.google.com/p/chromium/issues/detail?id=165171",
 }
+ENCYCLOPEDIA_DOMAIN = "wikipedia.org"
 TITLE_OVERRIDES = {
     "https://web.archive.org/web/20211201033341/https://codeascraft.com/2012/01/23/solr-bittorrent-index-replication/": "Turbocharging Solr Index Replication with BitTorrent",
     "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/": "Knightmare: A DevOps Cautionary Tale",
@@ -79,7 +83,7 @@ def parse_list(markdown: str) -> list[ListEntry]:
     return entries
 
 
-def select_diverse(entries: Sequence[ListEntry]) -> list[ListEntry]:
+def order_round_robin(entries: Sequence[ListEntry]) -> list[ListEntry]:
     """Order every entry round-robin across categories."""
     queues: dict[str, deque[ListEntry]] = {}
     for entry in entries:
@@ -90,6 +94,12 @@ def select_diverse(entries: Sequence[ListEntry]) -> list[ListEntry]:
             if queue:
                 ordered.append(queue.popleft())
     return ordered
+
+
+def is_excluded(url: str) -> bool:
+    host = urlparse(url).hostname or ""
+    is_encyclopedia = host == ENCYCLOPEDIA_DOMAIN or host.endswith("." + ENCYCLOPEDIA_DOMAIN)
+    return url in EXCLUDED_URLS or is_encyclopedia
 
 
 def canonical_source_url(url: str) -> str:
@@ -110,20 +120,19 @@ def html_to_markdown(html: str) -> tuple[str, str]:
 
 
 def is_english_source(source: FetchedSource, title: str) -> bool:
-    language = source.language
-    if source.format == SourceFormat.HTML:
-        soup = BeautifulSoup(source.text, "html.parser")
-        html_tag = soup.find("html")
-        page_language = html_tag.get("lang") if html_tag else None
-        if isinstance(page_language, str) and page_language.strip():
-            language = page_language
-    if language and language.split("-", maxsplit=1)[0].lower() != "en":
+    if source.language and source.language.split("-", maxsplit=1)[0].lower() != "en":
         return False
     letters = [character for character in title if character.isalpha()]
     non_latin = sum(
         not unicodedata.name(character, "").startswith("LATIN ") for character in letters
     )
     return not letters or non_latin <= len(letters) / 2
+
+
+def declared_html_language(html: str) -> str | None:
+    html_tag = BeautifulSoup(html, "html.parser").find("html")
+    language = html_tag.get("lang") if html_tag else None
+    return (language.strip() or None) if isinstance(language, str) else None
 
 
 def fetch(url: str) -> FetchedSource:
@@ -139,10 +148,13 @@ def fetch(url: str) -> FetchedSource:
         else:
             raise ValueError(f"unsupported source content type: {content_type}")
         charset = response.headers.get_content_charset() or "utf-8"
+        text = response.read().decode(charset)
         language = response.headers.get("Content-Language")
         if language:
             language = language.split(",", maxsplit=1)[0].strip()
-        return FetchedSource(response.read().decode(charset), source_format, language or None)
+        if source_format == SourceFormat.HTML:
+            language = declared_html_language(text) or language
+        return FetchedSource(text, source_format, language or None)
 
 
 def build_candidate(
@@ -163,6 +175,16 @@ def build_candidate(
     )
 
 
+def _record_skip(ordinal: int, reason: str, span: telemetry.Span | None = None) -> None:
+    telemetry.event(
+        "operation.skipped",
+        operation_name="discovery.candidate",
+        attributes={"ordinal": ordinal, "reason": reason},
+    )
+    if span:
+        span.set_outcome("partial")
+
+
 @telemetry.traced("discovery.run")
 def discover(limit: int | None = None) -> list[CandidateDocument]:
     if limit is not None and limit <= 0:
@@ -173,16 +195,12 @@ def discover(limit: int | None = None) -> list[CandidateDocument]:
     with telemetry.operation("discovery.list_fetch"):
         listing = fetch(LIST_URL)
     with telemetry.operation("discovery.list_parse"):
-        entries = select_diverse(parse_list(listing.text))
+        entries = order_round_robin(parse_list(listing.text))
     for ordinal, entry in enumerate(entries, start=1):
         if limit is not None and len(candidates) >= limit:
             break
-        if entry.url in EXCLUDED_URLS:
-            telemetry.event(
-                "operation.skipped",
-                operation_name="discovery.candidate",
-                attributes={"ordinal": ordinal, "reason": "excluded_candidate"},
-            )
+        if is_excluded(entry.url):
+            _record_skip(ordinal, "excluded_candidate")
             skipped += 1
             continue
         with telemetry.operation("discovery.candidate", {"ordinal": ordinal}) as candidate_span:
@@ -194,12 +212,7 @@ def discover(limit: int | None = None) -> list[CandidateDocument]:
                         fetch_span.set_attributes({"reason": "fetch_failed"})
                         raise
             except (OSError, ValueError) as error:
-                telemetry.event(
-                    "operation.skipped",
-                    operation_name="discovery.candidate",
-                    attributes={"ordinal": ordinal, "reason": "fetch_failed"},
-                )
-                candidate_span.set_outcome("partial")
+                _record_skip(ordinal, "fetch_failed", candidate_span)
                 skipped += 1
                 print(f"skip {entry.url}: {error}", file=sys.stderr)
                 continue
@@ -220,34 +233,19 @@ def discover(limit: int | None = None) -> list[CandidateDocument]:
                 )
             title = TITLE_OVERRIDES.get(entry.url, title)
             if not is_english_source(source, title):
-                telemetry.event(
-                    "operation.skipped",
-                    operation_name="discovery.candidate",
-                    attributes={"ordinal": ordinal, "reason": "unsupported_language"},
-                )
-                candidate_span.set_outcome("partial")
+                _record_skip(ordinal, "unsupported_language", candidate_span)
                 skipped += 1
                 print(f"skip {entry.url}: source is not English", file=sys.stderr)
                 continue
             if not title or len(text) < MIN_TEXT_CHARS:
-                telemetry.event(
-                    "operation.skipped",
-                    operation_name="discovery.candidate",
-                    attributes={"ordinal": ordinal, "reason": "source_unusable"},
-                )
-                candidate_span.set_outcome("partial")
+                _record_skip(ordinal, "source_unusable", candidate_span)
                 skipped += 1
                 print(f"skip {entry.url}: missing title or too little text", file=sys.stderr)
                 continue
             candidate = build_candidate(entry, title, text, source.format)
             source_identity = urldefrag(candidate.source_url).url
             if source_identity in seen_source_urls:
-                telemetry.event(
-                    "operation.skipped",
-                    operation_name="discovery.candidate",
-                    attributes={"ordinal": ordinal, "reason": "duplicate_source"},
-                )
-                candidate_span.set_outcome("partial")
+                _record_skip(ordinal, "duplicate_source", candidate_span)
                 skipped += 1
                 continue
             seen_source_urls.add(source_identity)

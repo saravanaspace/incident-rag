@@ -1,7 +1,7 @@
 {
   "kind": "retrieval-only",
   "status": "complete",
-  "timestamp": "2026-12-30T04:04:16+00:00",
+  "timestamp": "2026-12-30T04:34:55+00:00",
   "eval_set": {
     "sha256": "5974c4513afc51d33ebf7158e2ba9118477479b875345d96338efdd16c3b9ef3",
     "size": 50
@@ -9,7 +9,7 @@
   "index": {
     "collection": "postmortems",
     "embedding_model": "BAAI/bge-small-en-v1.5",
-    "chunks": 3798
+    "chunks": 3239
   },
   "user": "alice",
   "settings": {
@@ -85,7 +85,7 @@
           "retrieved_sources": [
             "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890",
             "https://status.circleci.com/incidents/dcqb3fykhgvg",
-            "https://status.circleci.com/incidents/8rklh3qqckp1"
+            "https://discuss.circleci.com/t/postmortem-may-21-2021-delay-in-starting-docker-jobs-machine-remote-docker-environments-blocked/40274"
           ]
         },
         {
@@ -300,8 +300,8 @@
           ],
           "retrieved_sources": [
             "https://www.fastly.com/blog/summary-of-june-8-outage",
-            "https://status.cloud.google.com/incidents/fmEL9i2fArADKawkZAa2",
-            "https://status.cloud.google.com/incidents/mREMLwZFe3FuLLn3zfTw"
+            "https://status.cloud.google.com/incidents/mREMLwZFe3FuLLn3zfTw",
+            "https://status.cloud.google.com/incidents/eo76pxZiDgWVz4z3kmUv"
           ]
         },
         {
@@ -700,8 +700,8 @@
             "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
             "https://www.datadoghq.com/blog/2023-03-08-multiregion-infrastructure-connectivity-issue/",
             "https://discuss.circleci.com/t/postmortem-march-26-april-10-workflow-delay-incidents/30060",
-            "https://status.cloud.google.com/incidents/fmEL9i2fArADKawkZAa2",
-            "https://blog.github.com/2018-10-30-oct21-post-incident-analysis/"
+            "https://blog.github.com/2018-10-30-oct21-post-incident-analysis/",
+            "https://blog.cloudflare.com/major-data-center-power-failure-again-cloudflare-code-orange-tested/"
           ]
         },
         {
@@ -1096,7 +1096,7 @@
           "retrieved_sources": [
             "https://www.datadoghq.com/blog/2023-03-08-multiregion-infrastructure-connectivity-issue/",
             "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
-            "https://openai.com/blog/march-20-chatgpt-outage",
+            "https://aws.amazon.com/message/2329B7/",
             "https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW"
           ]
         },
@@ -1123,7 +1123,8 @@
             "https://www.bbc.co.uk/blogs/internet/entries/a37b0470-47d4-3991-82bb-a7d5b8803771"
           ],
           "retrieved_sources": [
-            "https://www.bbc.co.uk/blogs/internet/entries/a37b0470-47d4-3991-82bb-a7d5b8803771"
+            "https://www.bbc.co.uk/blogs/internet/entries/a37b0470-47d4-3991-82bb-a7d5b8803771",
+            "https://status.cloud.google.com/incidents/vLsxuKoRvykNHW3nnhsJ"
           ]
         },
         {
@@ -1351,7 +1352,7 @@
             "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
             "https://www.datadoghq.com/blog/2023-03-08-multiregion-infrastructure-connectivity-issue/",
             "https://github.blog/news-insights/company-news/addressing-githubs-recent-availability-issues-2/",
-            "https://openai.com/blog/march-20-chatgpt-outage"
+            "https://status.circleci.com/incidents/dcqb3fykhgvg"
           ]
         },
         {
@@ -1399,8 +1400,8 @@
           "retrieved_sources": [
             "https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/",
             "https://blog.cloudflare.com/1-1-1-1-lookup-failures-on-october-4th-2023/",
-            "https://blog.cloudflare.com/cloudflare-outage-february-20-2026/",
             "https://github.blog/news-insights/the-library/dns-outage-post-mortem/",
+            "https://blog.cloudflare.com/cloudflare-outage-february-20-2026/",
             "https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/"
           ]
         }

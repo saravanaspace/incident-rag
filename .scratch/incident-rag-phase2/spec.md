@@ -4,11 +4,10 @@
 **Triage:** ready-for-agent
 **Scope:** Phase 2 only. Builds on the approved [Phase 1 spec](../incident-rag-phase1/spec.md); where this spec is silent, Phase 1 rules still apply.
 
-**Revision (2026-12-30):** Per the user's request after the corpus grew to 189
-documents, the current default eval set now has 50 questions (27 factual, 14
+**Revision (2026-12-30):** Per the user's request after the corpus grew, the current default eval set now has 50 questions (27 factual, 14
 cross-document, 9 unanswerable), with questions updated for newly available
 sources. The original 35-question set is preserved at
-`eval/eval_set_original_26.json`; its committed result records remain historical.
+`eval/eval_set_original_35.json`; its committed result records remain historical.
 The expanded-corpus result is retrieval-only; answer-level and judge results for
 the new set have not been run.
 
@@ -135,6 +134,6 @@ Maintain a small, human-reviewable **eval set** that tracks the reviewed corpus;
 - Per `prompt.md` and `AGENTS.md`: after this spec is approved, implement only against it; after implementation, report each acceptance criterion as passed or not passed, show results and a UI screenshot, and wait for approval before Phase 3. Land spec edits in the same commit as the code they govern.
 - The eval set is only as good as its reviewed expected sources. Draft it from the cached corpus and review it before recording a result. Quote corpus counts from `make verify-corpus`, not from docs.
 - A complete run on the current set is roughly 50 questions × 2 modes × (answer + judge) ≈ 200 provider calls in the worst case, before reuse of identical retrievals and skipped judgements. At about 2–3K tokens per call that is 400K+ tokens: more than one day's free-tier allowance for one model, and over an hour at the 8K tokens/minute limit. The pacing, daily budget, separate judge model, reuse and resume rules exist for this reason; expect a full run to take a long time and possibly multiple days. Defaults are conservative; the user can raise them if their plan allows. Free-tier limits come from Groq's rate-limit documentation and may change; verify them on the console limits page.
-- The expanded corpus has 189 approved documents; the 50-question eval is a sample, not exhaustive coverage. If hybrid shows no measurable gain, record that honestly and keep vector as the default; "no improvement" is a valid outcome.
+- The expanded corpus is much larger than the original 26 documents (see `make verify-corpus` for the count); the 50-question eval is a sample, not exhaustive coverage. If hybrid shows no measurable gain, record that honestly and keep vector as the default; "no improvement" is a valid outcome.
 - Cost estimates depend on user-supplied or documented prices and on provider-reported token usage. They are estimates, not billing.
 - Suggested implementation order: (1) eval set and validator; (2) eval module and `make eval` for vector retrieval; (3) latency, cost and the cautious abstention message; (4) add answer-level and judge passes for vector mode; (5) run, review, and commit the complete vector-only baseline before implementing hybrid; (6) add hybrid retrieval and run the complete comparison on the same eval set; (7) add UI tabs; (8) docs and glossary. After step 5, the final two-mode behavior of `make eval` is enabled; before then it runs the available vector-only mode.

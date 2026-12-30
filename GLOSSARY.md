@@ -16,8 +16,8 @@ citations and supported answers. No User means cautious abstention; an explicit
 User with no permission or a restricted best match gets generic `Access denied.`
 without document details.
 
-**Corpus gate** — The check that enables ingestion only when 20 to 30 manifest
-entries are valid.
+**Corpus gate** — The check that enables ingestion only when at least 20 manifest
+entries are valid; there is no upper limit.
 
 **Licensed** — A manifest entry with a recorded `license` and `license_url`.
 

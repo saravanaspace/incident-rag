@@ -420,7 +420,7 @@ _The Eval results tab showing the retrieval-only comparison of vector and hybrid
 
 ## Evaluation results
 
-Every figure below is copied from a committed record, never from the git-ignored latest-results file, and a test (`tests/test_readme.py`) fails if a marked figure drifts from its record. The historical records ran on the same [original eval set](eval/eval_set_original_26.json): 35 <!-- fig:baseline eval_set.size --> questions, of which 15 <!-- fig:baseline metrics.category_counts.factual --> are factual, 10 <!-- fig:baseline metrics.category_counts.cross-document --> cross-document and 10 <!-- fig:baseline metrics.unanswerable --> unanswerable (so 25 <!-- fig:baseline metrics.answerable --> are answerable), SHA-256 prefix `e0525d2e`. The index held 503 <!-- fig:baseline index.chunks --> chunks with the settings in those records (top-k 5).
+Every figure below is copied from a committed record, never from the git-ignored latest-results file, and a test (`tests/test_readme.py`) fails if a marked figure drifts from its record. The historical records ran on the same [original eval set](eval/eval_set_original_35.json): 35 <!-- fig:baseline eval_set.size --> questions, of which 15 <!-- fig:baseline metrics.category_counts.factual --> are factual, 10 <!-- fig:baseline metrics.category_counts.cross-document --> cross-document and 10 <!-- fig:baseline metrics.unanswerable --> unanswerable (so 25 <!-- fig:baseline metrics.answerable --> are answerable), SHA-256 prefix `e0525d2e`. The index held 503 <!-- fig:baseline index.chunks --> chunks with the settings in those records (top-k 5).
 
 These committed results are historical and use the original 26-document corpus.
 The current default [eval set](eval/eval_set.json) has 50 questions (27 factual,
@@ -431,7 +431,7 @@ unanswerable are now factual because their sources were ingested.
 
 [`eval/baselines/corpus-expanded-retrieval-only.json`](eval/baselines/corpus-expanded-retrieval-only.json)
 records `make eval ARGS="--retrieval-only --user alice"` on the expanded
-189-document Chroma index (3,798 chunks). The run measures retrieval only, not
+184-document Chroma index (3,239 <!-- fig:expanded index.chunks --> chunks). The run measures retrieval only, not
 answer quality, abstention, latency, or generation cost.
 
 | Measure | Vector | Hybrid |
@@ -573,14 +573,13 @@ natural next steps (see [Project status](#project-status-and-further-reading)).
 
 ## Corpus and licensing
 
-[`corpus/manifest.json`](corpus/manifest.json) holds 189 reviewed English
+[`corpus/manifest.json`](corpus/manifest.json) holds 184 reviewed English
 postmortems, the count reported by `make verify-corpus` (6 with a recorded
-license and 183 with unverified reuse terms). Six are Markdown postmortems from
+license and 178 with unverified reuse terms). Six are Markdown postmortems from
 [Chia-Network/post-mortem](https://github.com/Chia-Network/post-mortem)
-(Apache-2.0, recorded in the license fields); the other 183 are HTML pages discovered
+(Apache-2.0, recorded in the license fields); the other 178 are HTML pages discovered
 through [Dan Luu's list](https://github.com/danluu/post-mortems), converted to
-Markdown. The expansion added 159 distinct sources across 63 company labels,
-56 of them new to the original corpus, bringing the total to 76 labels.
+Markdown.
 
 **License is not an eligibility criterion** for this local prototype
 ([ADR 0001](docs/adr/0001-drop-license-eligibility-for-local-prototype.md)).
@@ -601,7 +600,9 @@ upper limit. The expanded corpus policy is recorded in
 `data/cache/` to refetch.
 
 `make discover-corpus` visits incident categories round-robin and proposes all
-usable, distinct sources by default. It processes text in memory and writes
+usable, distinct sources by default. It skips known non-postmortems (Wikipedia
+articles, reviewed status dashboards, an RFC, bug reports) and pages declared
+non-English. It processes text in memory and writes
 metadata to `data/corpus-candidates.json`. It never edits the reviewed
 manifest; copy entries into it only after reviewing them. Use `--limit N` to
 cap proposals. Existing proposal files are not overwritten:

@@ -1,5 +1,10 @@
 # Phase 2 acceptance report
 
+> Historical record: corpus counts and gate output below describe the original
+> 26-document corpus. The 30-document cap was removed by
+> [ADR 0006](../adr/0006-expand-corpus-to-all-list-candidates.md); run
+> `make verify-corpus` for current counts.
+
 Branch `phase2/hybrid-default-and-acceptance`, 2026-11-30. Spec: [spec.md](../../.scratch/incident-rag-phase2/spec.md).
 `make test` after review remediation (pytest and strict mypy, offline, no credentials):
 157 passed, mypy clean.

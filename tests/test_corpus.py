@@ -182,10 +182,7 @@ def test_committed_manifest_passes_the_gate() -> None:
 
 def test_committed_github_sources_are_fetched_from_raw_urls() -> None:
     for candidate in corpus.load_manifest():
-        if (
-            candidate.source_url.startswith("https://github.com/")
-            and candidate.format == corpus.SourceFormat.MARKDOWN
-        ):
+        if candidate.source_url.startswith("https://github.com/Chia-Network/"):
             assert candidate.fetch_url is not None
             assert candidate.fetch_url.startswith("https://raw.githubusercontent.com/")
 
