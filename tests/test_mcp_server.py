@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import selectors
 import subprocess
 import sys
 import threading
@@ -1119,9 +1120,8 @@ async def test_a_blocked_answer_does_not_block_protocol_traffic(
     assert answer.structured_content["abstained"] is False
 
 
-@pytest.mark.anyio
-async def test_stdout_stays_clean_when_library_code_prints_during_a_call(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_stdout_stays_clean_when_library_code_prints_without_a_newline(
+    tmp_path: Path,
 ) -> None:
     script = f"""
 import json, sys
@@ -1133,7 +1133,7 @@ manifest.write_text(json.dumps({{"candidates": [{_entry("T", "C", "https://x.exa
 p.MANIFEST_PATH = manifest
 p.VECTOR_STORE_DIR = Path({str(tmp_path / "chroma")!r})
 def embed(texts):
-    print("STDOUT_NOISE model download 100%")
+    print("STDOUT_NOISE model download 100%", end="")
     return [[1.0, 0.0] for _ in texts]
 p.embed = embed
 c = p.open_collection(create=True)
@@ -1143,17 +1143,71 @@ raise SystemExit(main(["--user", "alice"]))
 """
     environment = _stdio_environment()
     environment.pop("INCIDENT_RAG_USER", None)
-    parameters = StdioServerParameters(
-        command=sys.executable,
-        args=["-c", script],
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "search_postmortems",
+                "arguments": {"query": "hello"},
+            },
+        },
+    ]
+    process = subprocess.Popen(
+        [sys.executable, "-c", script],
         cwd=Path(__file__).resolve().parents[1],
         env=environment,
+        text=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=1,
     )
-    async with Client(parameters) as client:
-        result = await client.call_tool("search_postmortems", {"query": "hello"})
 
-    assert result.is_error is False
-    assert result.structured_content is not None
-    assert result.structured_content["chunks"][0]["text"] == "hello world"
-    assert "Failed to parse JSONRPC" not in caplog.text
-    assert "STDOUT_NOISE" not in caplog.text
+    stdin = process.stdin
+    stdout = process.stdout
+    assert stdin is not None
+    assert stdout is not None
+
+    def receive_response() -> dict[str, Any]:
+        with selectors.DefaultSelector() as selector:
+            selector.register(stdout, selectors.EVENT_READ)
+            assert selector.select(timeout=30)
+        response = json.loads(stdout.readline())
+        assert isinstance(response, dict)
+        return response
+
+    try:
+        stdin.write(json.dumps(requests[0]) + "\n")
+        stdin.flush()
+        initialized = receive_response()
+        stdin.write(json.dumps(requests[1]) + "\n")
+        stdin.write(json.dumps(requests[2]) + "\n")
+        stdin.flush()
+        called = receive_response()
+        stdin.close()
+        process.stdin = None
+        trailing_stdout, stderr = process.communicate(timeout=30)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
+
+    assert process.returncode == 0
+    assert initialized["id"] == 1
+    assert called["id"] == 2
+    assert called["result"]["isError"] is False
+    assert trailing_stdout == ""
+    assert "STDOUT_NOISE" in stderr

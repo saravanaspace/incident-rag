@@ -166,7 +166,10 @@ class _CallTracingMiddleware:
                     content=[TextContent(type="text", text=validation_error)],
                     is_error=True,
                 )
-            result = await call_next(ctx)
+            try:
+                result = await call_next(ctx)
+            finally:
+                sys.stdout.flush()
             failed, is_denied = _tool_result_error(result)
             if failed:
                 span.set_outcome("denied" if is_denied else "error")
@@ -493,8 +496,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     _warn_unknown_user(args.user)
-    # The SDK points fd 1 at stderr while serving; line buffering makes stray
-    # prints reach it immediately instead of flushing onto the wire at exit.
+    # The SDK points fd 1 at stderr while serving; line buffering sends ordinary
+    # stray prints there immediately, and middleware flushes pending output per call.
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if reconfigure is not None:
         reconfigure(line_buffering=True)
