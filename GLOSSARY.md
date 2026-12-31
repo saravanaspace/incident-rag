@@ -11,6 +11,12 @@ join it only by explicit review; discovery never edits it.
 simulation; it is not an authenticated identity. The UI's *Act as user* selector
 switches this simulated User and clears display-only history.
 
+**MCP server** — The local stdio process that exposes the shared pipeline to an
+Agent host as read-only tools.
+
+**Agent host** — The application that launches an MCP server and lets a model
+call its tools.
+
 **Access control** — Per-postmortem permission for named Users to see its evidence,
 citations and supported answers. No User means cautious abstention; an explicit
 User with no permission or a restricted best match gets generic `Access denied.`

@@ -25,6 +25,7 @@ The user selector is a simulation for testing, **not authentication**. Details:
 - [Quick start](#quick-start)
 - [Commands](#commands)
 - [Configuration](#configuration)
+- [MCP server](#mcp-server)
 - [Architecture](#architecture)
 - [Operational logging and tracing](#operational-logging-and-tracing)
 - [Screenshots](#screenshots)
@@ -73,6 +74,7 @@ The last column says what a command needs beyond a checkout. "Key" is the Groq A
 | `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without re-embedding, changed sources are replaced, and sources removed from the manifest are deleted. | Network on first run (sources, embedding model); no key |
 | `make ask QUESTION="..." [ARGS=...]` | Answers one question as a user: `ARGS="--user alice"` or `INCIDENT_RAG_USER` (a simulation, not authentication; with no user nothing is accessible and the answer is the cautious abstention, with no generation call). A named user with no permitted sources or a restricted best match gets generic `Access denied.` without document details. Prints the answer and numbered sources, then latency (retrieval and generation separately) and an estimated cost. An abstention prints `Abstained: ...` with the same latency and cost line. `ARGS="--retrieval-mode vector"` selects the retrieval mode (default `hybrid`, or `RETRIEVAL_MODE`). Errors (no index, no credentials) print `error: ...` and exit 1. | Key and network; an ingested index |
 | `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. An "Act as user" selector (a simulation, not authentication; default `INCIDENT_RAG_USER` if listed, else no user, who sees nothing) controls which documents are visible, and switching user clears the display history. A named user with no permitted sources or a restricted best match sees generic `Access denied.` without document details. A "Retrieval mode" selector (default `hybrid`, or `RETRIEVAL_MODE`) switches between vector and hybrid retrieval. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores (see [Retrieval modes](#retrieval-modes)). The "Eval results" tab shows the latest `make eval` record: one table with a column per retrieval mode (retrieval metrics with question counts, answer-level metrics, and judge scores labelled "approximate" with their denominators and judge cost) and a per-question table with misses marked. The generation and vector-store clients are reused across questions. | Key and network to ask; an ingested index |
+| `make mcp ARGS="--user alice"` | Starts a local stdio MCP server for one simulated User. This increment exposes only `list_postmortems`, returning permitted titles, companies and source URLs with optional filtering and paging. No key, Index or network listener is needed. | Nothing |
 | `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless at least 20 entries are valid. | Nothing (offline) |
 | `make discover-corpus` | Proposes new candidates from Dan Luu's list. | Network |
 | `make eval` | Validates the eval set, then runs **both retrieval modes** (`vector`, `hybrid`) over the same questions and prints them side by side: retrieval metrics (hit rate, MRR), then every question through the answer function one call at a time within the rate limits (abstention rate, false-abstention rate, latency, cost, failed calls) and the approximate judge scores. If both modes retrieve identical chunks in the same order for a question, its answer and judgement are reused (and count in both modes' cost and token totals). Writes `data/eval-latest.json` (a `modes` section per mode); exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation and judging for both modes (no API key needed); `ARGS=--fresh` discards saved progress and starts over; `ARGS=--no-cache` bypasses the [answer cache](#answer-cache) for that run (saved progress still resumes first, so combine it with `--fresh` to regenerate every answer; otherwise cached answers cost no tokens, never wait on pacing or the daily budget, are still judged, and are counted in the results with `answer_cache_enabled`); `ARGS="--modes vector"` runs one mode; `ARGS=--validate-only` only validates. A scoring run needs a user (`ARGS="--user alice"` or `INCIDENT_RAG_USER`); the user is recorded in the results and the run fingerprint. The committed records are listed under [Evaluation results](#evaluation-results). | Key and network for the full run; none with `--retrieval-only` or `--validate-only`; an ingested index except for `--validate-only` |
@@ -98,8 +100,8 @@ Set variables in `.env` (copy [`.env.example`](.env.example)) or in the environm
 | `JUDGE_INPUT_PRICE_PER_M` / `JUDGE_OUTPUT_PRICE_PER_M` | Judge prices, USD per million tokens (reported separately from answer cost) | `0.075` / `0.30` (default judge only) |
 | `OPENAI_INPUT_PRICE_PER_M` | USD per million input tokens, used for the cost estimate | `0.15` (default model only) |
 | `OPENAI_OUTPUT_PRICE_PER_M` | USD per million output tokens, used for the cost estimate | `0.60` (default model only) |
-| `INCIDENT_RAG_USER` | User for `ask`, `eval` and the UI default, matched exactly (case-sensitive); a simulation, not authentication. Unset means no user: nothing is accessible, `ask` abstains, and `eval` scoring runs refuse to start | none |
-| `RETRIEVAL_MODE` | Default retrieval mode for `ask` and `ui`: `vector` or `hybrid` (`make eval` always runs both unless `--modes` is given) | `hybrid` |
+| `INCIDENT_RAG_USER` | Default User for `ask`, `eval`, the UI and MCP, matched exactly (case-sensitive); a simulation, not authentication. Unset or blank means no User: nothing is accessible, `ask` abstains, and `eval` scoring runs refuse to start | none |
+| `RETRIEVAL_MODE` | Default retrieval mode for `ask`, `ui` and MCP startup: `vector` or `hybrid` (`make eval` always runs both unless `--modes` is given) | `hybrid` |
 | `EMBEDDING_MODEL` | Local [fastembed](https://github.com/qdrant/fastembed) embedding model | `BAAI/bge-small-en-v1.5` |
 | `INCIDENT_RAG_TELEMETRY_ENABLED` | Enables local application operational logs; accepts exactly lowercase `true` or `false`. `false` disables files, records, IDs and telemetry warnings and ignores the other telemetry settings | `true` |
 | `INCIDENT_RAG_LOG_LEVEL` | Additional diagnostic threshold (`DEBUG`, `INFO`, `WARNING`, `ERROR`). Diagnostic events are `WARNING` records, so `ERROR` drops them; lifecycle and skip/reuse records remain at every threshold, failed finishes are `ERROR` records, and DEBUG adds only safe diagnostic stack locations and never captures payloads | `INFO` |
@@ -125,6 +127,47 @@ The index records the embedding model it was built with. If you change
 Chunking and top-k are fixed: five chunks are returned; documents are split
 into 1,000-character chunks with 200 characters of overlap. The retrieval mode
 is the only swappable setting.
+
+### MCP server
+
+The MCP server is a local stdio process launched by an **agent host**. Add this
+configuration to the host, replacing the checkout path and choosing the
+simulated User. The `make` invocation loads `.env` from the checkout; keep API
+keys there, never in the host configuration:
+
+```json
+{
+  "mcpServers": {
+    "incident-rag": {
+      "command": "make",
+      "args": [
+        "--no-print-directory",
+        "-C",
+        "/absolute/path/to/incident-rag",
+        "mcp",
+        "ARGS=--user alice"
+      ]
+    }
+  }
+}
+```
+
+Omit `ARGS=--user alice` to use `INCIDENT_RAG_USER`, or to run with no User if
+that variable is unset or blank. The server fixes one simulated User for its
+whole process; tool calls cannot switch Users. This is a permission simulation,
+not authentication or a security boundary.
+
+This increment exposes only the read-only, free `list_postmortems` tool. It
+lists the configured User's permitted Postmortems (title, company and source
+URL), with an optional case-insensitive title/company filter and bounded
+pagination. It reads the Manifest on every call and needs no API key, Index,
+embedding model or network listener. Search and ask tools are not registered
+yet; tools are added only when their implementation slices are delivered.
+
+The application does not contact a provider for listing. The metadata returned
+by the tool leaves the process for the agent host, and the host may send it to
+the model provider selected in that host. The server itself uses stdio only and
+opens no network listener.
 
 ### Answer cache
 
@@ -184,28 +227,31 @@ any other model the defaults do not apply: set both prices or the cost shows
 
 ## Architecture
 
-The diagram shows two flows and one boundary. Everything inside the "Local"
-box stays on your machine: the corpus text, the embeddings and the index. The
+The diagram shows the local processing flows and the data-egress boundary.
+The corpus text, embeddings and Index stay on your machine. The
 question and the retrieved excerpts go to the generation provider (and source
 pages are downloaded, never uploaded, during ingest). `make eval` also sends
 data out in its judge pass: for each non-abstained answer, the judge model (a
 call to the same provider, see `JUDGE_MODEL`) receives the question, the
 model's answer, the expected source URLs from the eval set and the retrieved
-excerpts. With `ARGS=--retrieval-only` the eval sends nothing. The CLI, the UI
-and the eval are three callers of the same shared pipeline, so eval numbers
-describe the code the app runs.
+excerpts. With `ARGS=--retrieval-only` the eval sends nothing. The CLI, the UI,
+the eval and MCP server are four callers of the shared pipeline. MCP listing
+returns only permitted metadata to the agent host; the host may send it to its
+selected model provider. The MCP server itself makes no provider call.
 
 ```mermaid
 flowchart TB
-  subgraph callers["Three callers"]
+  subgraph callers["Four callers"]
     CLI["CLI<br/>make ask"]
     UI["UI<br/>make ui"]
     EVAL["Eval<br/>make eval"]
+    MCP["MCP server<br/>make mcp (stdio)"]
   end
 
-  subgraph local["Local: nothing here leaves your machine"]
+  subgraph local["Local: corpus and processing"]
+    MANIFEST["Manifest<br/>corpus/manifest.json"]
     subgraph ingestFlow["Offline ingest flow: make ingest"]
-      MANIFEST["Manifest<br/>corpus/manifest.json"] --> FETCH["Fetch and convert<br/>HTML to Markdown"]
+      MANIFEST --> FETCH["Fetch and convert<br/>HTML to Markdown"]
       FETCH --> CACHE["Source cache<br/>data/cache/"]
       CACHE --> CHUNK["Chunks<br/>1,000 chars, 200 overlap"]
       CHUNK --> EMBED["Local embedding<br/>fastembed"]
@@ -213,20 +259,26 @@ flowchart TB
     end
 
     subgraph questionFlow["Per-question flow"]
-      PIPE["Shared pipeline<br/>answer_question"] --> QEMBED["Embed the question<br/>locally"]
+      PIPE["Shared pipeline<br/>answer_question / list_permitted_postmortems"] --> QEMBED["Embed the question<br/>locally"]
       QEMBED --> RETRIEVE["Retrieve top 5 chunks<br/>in the chosen retrieval mode:<br/>vector or hybrid"]
       RESULT["Answer with Citations<br/>or Abstention"]
     end
+    LIST["List permitted metadata<br/>title, company, source URL"]
+    MANIFEST --> LIST
   end
 
   subgraph remote["Remote: where data leaves your machine"]
     SOURCES["Publisher sites<br/>download only"]
     GENERATE["Generation provider<br/>Groq by default<br/>also called by the eval judge"]
+    HOST["Agent host's selected<br/>model provider"]
   end
 
   CLI --> PIPE
   UI --> PIPE
   EVAL --> PIPE
+  MCP --> PIPE
+  PIPE --> LIST
+  LIST -->|"permitted metadata"| HOST
   SOURCES -->|"postmortem pages"| FETCH
   INDEX -->|"chunks"| RETRIEVE
   RETRIEVE -->|"question and retrieved excerpts only"| GENERATE
@@ -665,6 +717,9 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
    "Eval results" tab shows the same rows.
 6. Access control: ask one question as three users (see
    [verification](docs/agents/verification.md#access-control-smoke-check)).
+7. MCP: connect a host using the configuration above and call
+   `list_postmortems` as alice, bob and with no User. Verify a tool call cannot
+   override the configured User and that only permitted metadata is returned.
 
 ## Project status and further reading
 

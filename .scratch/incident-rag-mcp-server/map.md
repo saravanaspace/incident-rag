@@ -3,13 +3,14 @@
 Source: [MCP server spec](./spec.md), from GitHub issue [#25](https://github.com/saravanaspace/incident-rag/issues/25).
 
 The user approved this three-ticket breakdown and its blocking edges on 2026-12-30.
-All tickets are ready-for-agent; none is implemented or resolved.
+Issue 01 is implemented; its live Agent-host smoke remains unverified. Issues 02
+and 03 remain ready-for-agent.
 
 ## Tickets
 
 | Ticket | Blocked by | Delivers | Implementation context |
 | --- | --- | --- | --- |
-| [01: Connect an agent host and list permitted Postmortems](./issues/01-connect-and-list-postmortems.md) | None | A documented stdio connection with fixed-User listing, configuration, safe errors, tracing, protocol tests and the data-egress ADR. | Not implemented; starting points: [pipeline](../../src/incident_rag/pipeline.py), [CLI](../../src/incident_rag/cli.py), [telemetry](../../src/incident_rag/telemetry.py), [Makefile](../../Makefile), [project tests](../../tests/test_project.py). |
+| [01: Connect an agent host and list permitted Postmortems](./issues/01-connect-and-list-postmortems.md) | None | A documented stdio connection with fixed-User listing, configuration, safe errors, tracing, protocol tests and the data-egress ADR. | Implemented; live host smoke pending: [MCP server](../../src/incident_rag/mcp_server.py), [shared listing pipeline](../../src/incident_rag/pipeline.py), [protocol tests](../../tests/test_mcp_server.py), [Make tests](../../tests/test_project.py), [README](../../README.md), [data-egress ADR](../../docs/adr/0008-agent-host-data-egress.md). |
 | [02: Search permitted Postmortem evidence](./issues/02-search-postmortem-evidence.md) | 01 | Bounded, cited search excerpts in both Retrieval modes without generation, with protocol tests and host evidence. | Not implemented; starting points: [pipeline](../../src/incident_rag/pipeline.py), [Access-control tests](../../tests/test_access.py), [verification guide](../../docs/agents/verification.md). |
 | [03: Ask grounded questions with Citations and Answer-cache reuse](./issues/03-ask-grounded-questions.md) | 01 | Grounded answers or Abstention with Citations, metrics and cache reuse, responsive protocol traffic, protocol tests and host evidence. | Not implemented; starting points: [pipeline](../../src/incident_rag/pipeline.py), [Answer cache](../../src/incident_rag/answer_cache.py), [Access-control tests](../../tests/test_access.py), [verification guide](../../docs/agents/verification.md). |
 

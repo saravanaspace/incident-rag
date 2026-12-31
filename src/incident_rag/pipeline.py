@@ -22,10 +22,16 @@ from openai import OpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
 from incident_rag import answer_cache, telemetry
-from incident_rag.corpus import MANIFEST_PATH, evaluate_corpus, load_manifest
+from incident_rag.corpus import (
+    MANIFEST_PATH,
+    CandidateDocument,
+    evaluate_corpus,
+    load_manifest,
+)
 from incident_rag.paths import VECTOR_STORE_DIR
 
 TOP_K = 5
+LIST_LIMIT_DEFAULT = 25
 CHUNK_SIZE = 1_000
 CHUNK_OVERLAP = 200
 COLLECTION_NAME = "postmortems"
@@ -105,6 +111,20 @@ class AnswerResult:
     total_tokens: int | None = None  # Provider-reported usage; None when not reported.
     retrieval_mode: str = DEFAULT_RETRIEVAL_MODE
     cached: bool = False
+
+
+@dataclass(frozen=True)
+class PostmortemSummary:
+    title: str
+    company: str
+    source_url: str
+
+
+@dataclass(frozen=True)
+class PostmortemPage:
+    postmortems: list[PostmortemSummary]
+    total: int
+    returned: int
 
 
 def format_metrics(result: AnswerResult) -> str:
@@ -497,7 +517,7 @@ def retrieval_mode() -> str:
     return mode
 
 
-def _source_urls_for_user(user: str | None) -> tuple[set[str], set[str]]:
+def _approved_manifest_documents() -> list[CandidateDocument]:
     try:
         report = evaluate_corpus(load_manifest(MANIFEST_PATH))
     except (OSError, ValueError):
@@ -509,23 +529,69 @@ def _source_urls_for_user(user: str | None) -> tuple[set[str], set[str]]:
             "Invalid allowed_users in the access manifest; retrieval denied."
         )
     rejected_urls = {candidate.source_url for candidate, _ in report.rejected}
-    documents = [
+    return [
         candidate
         for candidate in report.approved_documents
         if candidate.source_url not in rejected_urls
     ]
+
+
+def _split_documents_for_user(
+    user: str | None,
+) -> tuple[list[CandidateDocument], list[CandidateDocument]]:
+    documents = _approved_manifest_documents()
     active_user = user or None
-    permitted = {
-        candidate.source_url
-        for candidate in documents
-        if active_user is not None and active_user in candidate.allowed_users
-    }
-    denied = (
-        {candidate.source_url for candidate in documents} - permitted
-        if active_user is not None
-        else set()
-    )
+    if active_user is None:
+        return [], []
+    permitted = [c for c in documents if active_user in c.allowed_users]
+    denied = [c for c in documents if active_user not in c.allowed_users]
     return permitted, denied
+
+
+def _source_urls_for_user(user: str | None) -> tuple[set[str], set[str]]:
+    permitted, denied = _split_documents_for_user(user)
+    return (
+        {candidate.source_url for candidate in permitted},
+        {candidate.source_url for candidate in denied},
+    )
+
+
+@telemetry.traced("pipeline.list_postmortems")
+def list_permitted_postmortems(
+    user: str | None = None,
+    filter: str | None = None,
+    limit: int = LIST_LIMIT_DEFAULT,
+    offset: int = 0,
+) -> PostmortemPage:
+    """Return one page of permitted Postmortem metadata, reading the Manifest per call."""
+    telemetry.set_current_attributes({"user_present": bool(user)})
+    permitted, _ = _split_documents_for_user(user)
+    if user and not permitted:
+        raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
+    needle = filter.casefold() if filter is not None else None
+    matching = sorted(
+        (
+            candidate
+            for candidate in permitted
+            if needle is None
+            or needle in candidate.title.casefold()
+            or needle in candidate.company.casefold()
+        ),
+        key=lambda candidate: (
+            candidate.company.casefold(),
+            candidate.title.casefold(),
+            candidate.source_url.casefold(),
+        ),
+    )
+    page = [
+        PostmortemSummary(
+            title=candidate.title,
+            company=candidate.company,
+            source_url=candidate.source_url,
+        )
+        for candidate in matching[offset : offset + limit]
+    ]
+    return PostmortemPage(postmortems=page, total=len(matching), returned=len(page))
 
 
 def permitted_source_urls(user: str | None) -> set[str]:
