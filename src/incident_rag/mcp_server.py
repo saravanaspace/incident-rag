@@ -424,6 +424,13 @@ async def _in_worker(call: Callable[[], T], *, generation: bool = False) -> T:
         raise _tool_error(error, generation=generation) from None
 
 
+def _is_provider_failure(error: Exception) -> bool:
+    # The pipeline raises RuntimeError for an empty or choiceless provider reply.
+    return isinstance(error, OpenAIError) or (
+        isinstance(error, RuntimeError) and str(error).startswith("Generation provider")
+    )
+
+
 def _tool_error(
     error: Exception, *, generation: bool = False, message: str | None = None
 ) -> ToolError:
@@ -437,7 +444,7 @@ def _tool_error(
         fixed = detail = _MANIFEST_NOT_READY
     elif isinstance(error, pipeline.IndexNotReadyError):
         fixed = detail = _INDEX_NOT_READY
-    elif generation and isinstance(error, OpenAIError):
+    elif generation and _is_provider_failure(error):
         fixed = _GENERATION_UNAVAILABLE
         detail = f"{fixed} ({type(error).__name__})"
     else:

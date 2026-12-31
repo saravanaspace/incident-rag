@@ -641,6 +641,14 @@ def _text(result: Any) -> str:
     return str(result.content[0].text)
 
 
+def _root_outcomes(operation: str) -> list[str]:
+    return [
+        record["outcome"]
+        for record in _telemetry_records()
+        if record["event"] == "operation.finished" and record["operation"] == operation
+    ]
+
+
 def _stderr_and_records(capsys: pytest.CaptureFixture[str]) -> str:
     return capsys.readouterr().err + json.dumps(_telemetry_records())
 
@@ -766,6 +774,7 @@ async def test_text_tools_reject_invalid_input_with_fixed_messages(
     assert "SENTINEL" not in _text(result) + capsys.readouterr().err
     assert retrieval.embed_calls == []
     retrieval.client.chat.completions.create.assert_not_called()
+    assert _root_outcomes(f"mcp.{tool}") == ["error"]
 
 
 @pytest.mark.anyio
@@ -952,9 +961,14 @@ async def test_missing_key_and_provider_failures_are_a_fixed_generation_error(
         retrieval.client.chat.completions.create.side_effect = None
         monkeypatch.setattr(pipeline, "OpenAI", OpenAI)  # the real client, no key
         no_key = await client.call_tool("ask_postmortems", {"question": "no key public"})
+        monkeypatch.setattr(pipeline, "OpenAI", Mock(return_value=retrieval.client))
+        retrieval.client.chat.completions.create.side_effect = lambda **_: SimpleNamespace(
+            choices=[], usage=None
+        )
+        empty = await client.call_tool("ask_postmortems", {"question": "empty reply public"})
         search = await client.call_tool("search_postmortems", {"query": QUESTION})
 
-    for result in (failed, no_key):
+    for result in (failed, no_key, empty):
         assert result.is_error is True
         assert "Answer generation is unavailable" in _text(result)
         assert "search_postmortems still works" in _text(result)
@@ -963,6 +977,7 @@ async def test_missing_key_and_provider_failures_are_a_fixed_generation_error(
     assert "OpenAIError" in leaked
     assert "SENTINEL" not in leaked and "sk-secret" not in leaked
     assert search.is_error is False
+    assert _root_outcomes("mcp.ask_postmortems") == ["error", "error", "error"]
 
 
 @pytest.mark.anyio
@@ -984,6 +999,7 @@ async def test_unready_index_is_a_fixed_error_without_local_paths(
     assert "Index is not ready" in _text(result)
     assert "SENTINEL" not in _text(result) + _stderr_and_records(capsys)
     assert str(tmp_path) not in _text(result)
+    assert _root_outcomes(f"mcp.{tool}") == ["error"]
 
 
 @pytest.mark.anyio
@@ -1012,6 +1028,7 @@ async def test_unexpected_failure_is_generic_logs_only_the_type_and_recovers(
     assert "RuntimeError" in leaked
     assert "SENTINEL" not in _text(failed) + leaked
     assert recovered.is_error is False
+    assert _root_outcomes(f"mcp.{tool}") == ["error", "success"]
 
 
 @pytest.mark.anyio
@@ -1039,9 +1056,12 @@ async def test_search_and_ask_calls_have_independent_payload_free_traces(
     ]
     assert len({record["trace_id"] for record in roots}) == 3
     assert all(record["attributes"]["user_present"] is True for record in roots)
-    assert {record["attributes"].get("retrieval_mode") for record in roots} <= {
-        None, "vector", "hybrid"
+    finished = {
+        record["trace_id"]: record["attributes"].get("retrieval_mode")
+        for record in records
+        if record["event"] == "operation.finished" and record["operation"].startswith("mcp.")
     }
+    assert sorted(finished.values()) == ["hybrid", "hybrid", "vector"]
     for root in roots:
         beneath = [
             record["operation"]
