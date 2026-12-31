@@ -12,6 +12,7 @@ from mcp.types import TextContent
 from pytest import MonkeyPatch
 
 import incident_rag.pipeline as pipeline
+import incident_rag.mcp_server as mcp_server
 from incident_rag.mcp_server import create_server
 
 
@@ -173,6 +174,31 @@ async def test_list_postmortems_filters_and_pages_the_permitted_total(
     }
 
 
+@pytest.mark.parametrize("user", ["alice", "bob", None])
+def test_listing_and_retrieval_share_one_permission_rule(
+    listing_manifest: Path, user: str | None
+) -> None:
+    page = pipeline.list_permitted_postmortems(user, limit=100)
+    listed = {entry.source_url for entry in page.postmortems}
+
+    assert listed == pipeline.permitted_source_urls(user)
+
+
+def test_unreadable_manifest_skips_the_user_check_with_a_visible_note(
+    monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def unreadable() -> tuple[str, ...]:
+        raise OSError("/SENTINEL/path")
+
+    monkeypatch.setattr(mcp_server, "load_manifest_users", unreadable)
+
+    mcp_server._warn_unknown_user("alice")
+
+    stderr = capsys.readouterr().err
+    assert "could not check the user against the manifest" in stderr
+    assert "SENTINEL" not in stderr
+
+
 @pytest.mark.anyio
 async def test_list_postmortems_reads_permission_changes_on_the_next_call(
     listing_manifest: Path,
@@ -311,7 +337,7 @@ async def test_list_postmortems_maps_unexpected_failure_to_generic_tool_error(
 ) -> None:
     original = pipeline.list_permitted_postmortems
 
-    def fail_list(_user: str | None) -> list[pipeline.PostmortemSummary]:
+    def fail_list(*_args: Any, **_kwargs: Any) -> pipeline.PostmortemPage:
         raise RuntimeError("SENTINEL secret")
 
     monkeypatch.setattr(

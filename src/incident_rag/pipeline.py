@@ -31,6 +31,7 @@ from incident_rag.corpus import (
 from incident_rag.paths import VECTOR_STORE_DIR
 
 TOP_K = 5
+LIST_LIMIT_DEFAULT = 25
 CHUNK_SIZE = 1_000
 CHUNK_OVERLAP = 200
 COLLECTION_NAME = "postmortems"
@@ -117,6 +118,13 @@ class PostmortemSummary:
     title: str
     company: str
     source_url: str
+
+
+@dataclass(frozen=True)
+class PostmortemPage:
+    postmortems: list[PostmortemSummary]
+    total: int
+    returned: int
 
 
 def format_metrics(result: AnswerResult) -> str:
@@ -528,42 +536,62 @@ def _approved_manifest_documents() -> list[CandidateDocument]:
     ]
 
 
-def _source_urls_for_user(user: str | None) -> tuple[set[str], set[str]]:
+def _split_documents_for_user(
+    user: str | None,
+) -> tuple[list[CandidateDocument], list[CandidateDocument]]:
     documents = _approved_manifest_documents()
     active_user = user or None
-    permitted = {
-        candidate.source_url
-        for candidate in documents
-        if active_user is not None and active_user in candidate.allowed_users
-    }
-    denied = (
-        {candidate.source_url for candidate in documents} - permitted
-        if active_user is not None
-        else set()
-    )
+    if active_user is None:
+        return [], []
+    permitted = [c for c in documents if active_user in c.allowed_users]
+    denied = [c for c in documents if active_user not in c.allowed_users]
     return permitted, denied
 
 
+def _source_urls_for_user(user: str | None) -> tuple[set[str], set[str]]:
+    permitted, denied = _split_documents_for_user(user)
+    return (
+        {candidate.source_url for candidate in permitted},
+        {candidate.source_url for candidate in denied},
+    )
+
+
 @telemetry.traced("pipeline.list_postmortems")
-def list_permitted_postmortems(user: str | None = None) -> list[PostmortemSummary]:
-    """Return permitted Postmortem metadata, reading and validating the Manifest per call."""
+def list_permitted_postmortems(
+    user: str | None = None,
+    filter: str | None = None,
+    limit: int = LIST_LIMIT_DEFAULT,
+    offset: int = 0,
+) -> PostmortemPage:
+    """Return one page of permitted Postmortem metadata, reading the Manifest per call."""
     telemetry.set_current_attributes({"user_present": bool(user)})
-    documents = _approved_manifest_documents()
-    permitted = [
-        candidate
-        for candidate in documents
-        if user is not None and user in candidate.allowed_users
-    ]
+    permitted, _ = _split_documents_for_user(user)
     if user and not permitted:
         raise AccessDeniedError(ACCESS_DENIED_MESSAGE)
-    return [
+    needle = filter.casefold() if filter is not None else None
+    matching = sorted(
+        (
+            candidate
+            for candidate in permitted
+            if needle is None
+            or needle in candidate.title.casefold()
+            or needle in candidate.company.casefold()
+        ),
+        key=lambda candidate: (
+            candidate.company.casefold(),
+            candidate.title.casefold(),
+            candidate.source_url.casefold(),
+        ),
+    )
+    page = [
         PostmortemSummary(
             title=candidate.title,
             company=candidate.company,
             source_url=candidate.source_url,
         )
-        for candidate in permitted
+        for candidate in matching[offset : offset + limit]
     ]
+    return PostmortemPage(postmortems=page, total=len(matching), returned=len(page))
 
 
 def permitted_source_urls(user: str | None) -> set[str]:

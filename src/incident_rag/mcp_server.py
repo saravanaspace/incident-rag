@@ -50,7 +50,7 @@ SERVER_INSTRUCTIONS = (
 _LIST_ARGUMENT_NAMES = frozenset({"filter", "limit", "offset"})
 _LIST_LIMIT_MIN = 1
 _LIST_LIMIT_MAX = 100
-_LIST_LIMIT_DEFAULT = 25
+_LIST_LIMIT_DEFAULT = pipeline.LIST_LIMIT_DEFAULT
 _LIST_OFFSET_DEFAULT = 0
 
 
@@ -171,23 +171,9 @@ def create_server(user: str | None = None) -> MCPServer:
     ) -> PostmortemListResult:
         """List permitted Postmortems with title, company, and source URL."""
         try:
-            entries = pipeline.list_permitted_postmortems(user)
-            normalized_filter = filter.casefold() if filter is not None else None
-            matching = [
-                entry
-                for entry in entries
-                if normalized_filter is None
-                or normalized_filter in entry.title.casefold()
-                or normalized_filter in entry.company.casefold()
-            ]
-            matching.sort(
-                key=lambda entry: (
-                    entry.company.casefold(),
-                    entry.title.casefold(),
-                    entry.source_url.casefold(),
-                )
+            page = pipeline.list_permitted_postmortems(
+                user, filter=filter, limit=limit, offset=offset
             )
-            page = matching[offset : offset + limit]
             return PostmortemListResult(
                 postmortems=[
                     PostmortemEntry(
@@ -195,10 +181,10 @@ def create_server(user: str | None = None) -> MCPServer:
                         company=entry.company,
                         source_url=entry.source_url,
                     )
-                    for entry in page
+                    for entry in page.postmortems
                 ],
-                total=len(matching),
-                returned=len(page),
+                total=page.total,
+                returned=page.returned,
             )
         except pipeline.AccessDeniedError:
             print("error: Access denied.", file=sys.stderr)
@@ -228,7 +214,10 @@ def _warn_unknown_user(user: str | None) -> None:
                 file=sys.stderr,
             )
     except (OSError, ValueError):
-        pass
+        print(
+            "warning: could not check the user against the manifest",
+            file=sys.stderr,
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

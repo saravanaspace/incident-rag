@@ -25,4 +25,4 @@
 
 ## Comments
 
-- Implemented in worktree `/home/saravana/dev/incidentrag-mcp-server` on branch `feat/mcp-issue-01`. Automated protocol and subprocess checks are local; no real Agent host smoke has been run, so this issue remains claimed and unresolved.
+- Implemented in worktree `/home/saravana/dev/incidentrag-mcp-server` on branch `feat/mcp-issue-01`; the work is reviewed and carried on branch `merge/mcp-issue-01` in `/home/saravana/dev/incidentrag`. Automated protocol and subprocess checks are local; no real Agent host smoke has been run, so this issue remains claimed and unresolved.
