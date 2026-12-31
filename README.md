@@ -74,7 +74,7 @@ The last column says what a command needs beyond a checkout. "Key" is the Groq A
 | `make ingest` | Fetches manifest sources into `data/cache/` (HTML is converted to Markdown), then indexes them in `data/chroma/`. Safe to rerun: unchanged sources are skipped without re-embedding, changed sources are replaced, and sources removed from the manifest are deleted. | Network on first run (sources, embedding model); no key |
 | `make ask QUESTION="..." [ARGS=...]` | Answers one question as a user: `ARGS="--user alice"` or `INCIDENT_RAG_USER` (a simulation, not authentication; with no user nothing is accessible and the answer is the cautious abstention, with no generation call). A named user with no permitted sources or a restricted best match gets generic `Access denied.` without document details. Prints the answer and numbered sources, then latency (retrieval and generation separately) and an estimated cost. An abstention prints `Abstained: ...` with the same latency and cost line. `ARGS="--retrieval-mode vector"` selects the retrieval mode (default `hybrid`, or `RETRIEVAL_MODE`). Errors (no index, no credentials) print `error: ...` and exit 1. | Key and network; an ingested index |
 | `make ui` | Starts one Streamlit page. History is display only: every question is answered independently. An "Act as user" selector (a simulation, not authentication; default `INCIDENT_RAG_USER` if listed, else no user, who sees nothing) controls which documents are visible, and switching user clears the display history. A named user with no permitted sources or a restricted best match sees generic `Access denied.` without document details. A "Retrieval mode" selector (default `hybrid`, or `RETRIEVAL_MODE`) switches between vector and hybrid retrieval. Each answer shows latency and estimated cost and has a "Retrieved chunks" panel with scores (see [Retrieval modes](#retrieval-modes)). The "Eval results" tab shows the latest `make eval` record: one table with a column per retrieval mode (retrieval metrics with question counts, answer-level metrics, and judge scores labelled "approximate" with their denominators and judge cost) and a per-question table with misses marked. The generation and vector-store clients are reused across questions. | Key and network to ask; an ingested index |
-| `make mcp ARGS="--user alice"` | Starts a local stdio MCP server for one simulated User. This increment exposes only `list_postmortems`, returning permitted titles, companies and source URLs with optional filtering and paging. No key, Index or network listener is needed. | Nothing |
+| `make mcp ARGS="--user alice"` | Starts a local stdio MCP server for one simulated User with three read-only tools: `list_postmortems`, `search_postmortems` and `ask_postmortems`. Listing and search need no key; ask spends generation tokens and needs `OPENAI_API_KEY`. No network listener. | `ask` spends tokens; list and search are free |
 | `make verify-corpus` | Lists entries with a recorded license, entries with unverified reuse terms, and rejected entries; exits non-zero unless at least 20 entries are valid. | Nothing (offline) |
 | `make discover-corpus` | Proposes new candidates from Dan Luu's list. | Network |
 | `make eval` | Validates the eval set, then runs **both retrieval modes** (`vector`, `hybrid`) over the same questions and prints them side by side: retrieval metrics (hit rate, MRR), then every question through the answer function one call at a time within the rate limits (abstention rate, false-abstention rate, latency, cost, failed calls) and the approximate judge scores. If both modes retrieve identical chunks in the same order for a question, its answer and judgement are reused (and count in both modes' cost and token totals). Writes `data/eval-latest.json` (a `modes` section per mode); exits 2 if the run is incomplete (budget reached or failed calls). `ARGS=--retrieval-only` skips generation and judging for both modes (no API key needed); `ARGS=--fresh` discards saved progress and starts over; `ARGS=--no-cache` bypasses the [answer cache](#answer-cache) for that run (saved progress still resumes first, so combine it with `--fresh` to regenerate every answer; otherwise cached answers cost no tokens, never wait on pacing or the daily budget, are still judged, and are counted in the results with `answer_cache_enabled`); `ARGS="--modes vector"` runs one mode; `ARGS=--validate-only` only validates. A scoring run needs a user (`ARGS="--user alice"` or `INCIDENT_RAG_USER`); the user is recorded in the results and the run fingerprint. The committed records are listed under [Evaluation results](#evaluation-results). | Key and network for the full run; none with `--retrieval-only` or `--validate-only`; an ingested index except for `--validate-only` |
@@ -157,17 +157,38 @@ that variable is unset or blank. The server fixes one simulated User for its
 whole process; tool calls cannot switch Users. This is a permission simulation,
 not authentication or a security boundary.
 
-This increment exposes only the read-only, free `list_postmortems` tool. It
-lists the configured User's permitted Postmortems (title, company and source
-URL), with an optional case-insensitive title/company filter and bounded
-pagination. It reads the Manifest on every call and needs no API key, Index,
-embedding model or network listener. Search and ask tools are not registered
-yet; tools are added only when their implementation slices are delivered.
+All three tools are read-only and take no `user` argument. Question and query
+text must be non-blank and at most 2,000 characters; `retrieval_mode` is
+`vector` or `hybrid` and defaults to `RETRIEVAL_MODE`, otherwise `hybrid`.
+Every call is independent of earlier ones, and every result is also returned as
+JSON text for hosts without structured-output support.
 
-The application does not contact a provider for listing. The metadata returned
-by the tool leaves the process for the agent host, and the host may send it to
-the model provider selected in that host. The server itself uses stdio only and
-opens no network listener.
+| Tool | What it returns | Cost |
+| --- | --- | --- |
+| `list_postmortems(filter?, limit?, offset?)` | The User's permitted Postmortems (title, company, source URL) sorted by company then title, with `total` and `returned`; `limit` is 1-100 (default 25). Reads only the Manifest. | Free; no key, Index or embedder |
+| `search_postmortems(query, retrieval_mode?)` | Up to five excerpts in rank order, each with its text, score and numbered Citation, plus the mode used. Hybrid scores are reciprocal-rank-fusion rank scores; compare scores only within one result. No generation call. | Free; no generation key |
+| `ask_postmortems(question, retrieval_mode?)` | A grounded, cited answer or an explicit Abstention (`abstained`), `cached`, the mode used, and the CLI's latency, token and estimated-cost figures. It returns no excerpt text. | Spends generation tokens; needs `OPENAI_API_KEY` |
+
+The embedding model loads on the first search or ask, not at startup, so that
+call is slower; the handshake stays fast. A repeated identical permitted
+question is served from the [Answer cache](#answer-cache) (`cached: true`, $0)
+unless `ANSWER_CACHE=off`. Because `ask` spends your provider budget, keep it
+off any automatic-approval list in the host: the host's per-tool allow list is
+the control, and a host that approves read-only tools without prompting will
+approve `ask` too. Restricted best matches return only the generic
+`Access denied.`; no User returns empty results or an Abstention without
+embedding or generation. Failures are tool errors with fixed messages: an
+unready Index or Manifest asks the operator to act, a missing key or provider
+failure says answer generation is unavailable and that search still works, and
+none includes a path, provider text or key fragment. Trace IDs go to stderr
+only; stdout carries protocol messages only.
+
+What leaves your machine: the excerpts and metadata the tools return go to the
+agent host and whichever model provider that host uses
+([ADR 0008](docs/adr/0008-agent-host-data-egress.md)). `ask` also sends your
+question and the retrieved excerpts to the generation provider, as `make ask`
+does. There is no full-text, export or resource tool, and the server opens no
+network listener.
 
 ### Answer cache
 
@@ -236,8 +257,10 @@ call to the same provider, see `JUDGE_MODEL`) receives the question, the
 model's answer, the expected source URLs from the eval set and the retrieved
 excerpts. With `ARGS=--retrieval-only` the eval sends nothing. The CLI, the UI,
 the eval and MCP server are four callers of the shared pipeline. MCP listing
-returns only permitted metadata to the agent host; the host may send it to its
-selected model provider. The MCP server itself makes no provider call.
+returns permitted metadata and search returns permitted excerpts to the agent
+host, which may send them to its selected model provider; `ask` additionally
+sends the question and excerpts to the generation provider. Only `ask` makes a
+provider call.
 
 ```mermaid
 flowchart TB
@@ -717,9 +740,11 @@ Automated tests mock all provider calls. With `OPENAI_API_KEY` (Groq key) set in
    "Eval results" tab shows the same rows.
 6. Access control: ask one question as three users (see
    [verification](docs/agents/verification.md#access-control-smoke-check)).
-7. MCP: connect a host using the configuration above and call
-   `list_postmortems` as alice, bob and with no User. Verify a tool call cannot
-   override the configured User and that only permitted metadata is returned.
+7. MCP: connect a host using the configuration above and, as alice, bob and
+   with no User, call `list_postmortems`, `search_postmortems` in both modes
+   and `ask_postmortems` with the access-control question (see
+   [verification](docs/agents/verification.md#mcp-smoke-check)). Verify a tool
+   call cannot override the configured User.
 
 ## Project status and further reading
 

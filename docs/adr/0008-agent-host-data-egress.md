@@ -9,9 +9,9 @@ excerpts and questions are sent to the configured generation provider. The
 stdio MCP server adds an Agent host as another recipient: tool results pass
 through that host, whose model provider is selected by the operator.
 
-The first MCP increment returns only permitted Postmortem title, company and
-source URL metadata. Later search calls may return bounded excerpts to the same
-host. An ask call continues to send its question and retrieved excerpts to the
+The MCP tools return permitted Postmortem title, company and source URL
+metadata (list) and bounded excerpts with Citations (search) to the same host.
+An ask call continues to send its question and retrieved excerpts to the
 generation provider and returns the grounded answer and Citations through the
 host.
 

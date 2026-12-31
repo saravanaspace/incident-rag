@@ -55,27 +55,46 @@ Distinguish the outcomes: alice's evidence includes the restricted document; bob
 
 The full `make eval` is slow and may exceed one day's free-tier token budget; record honestly whether it completed (an incomplete run exits 2) rather than claiming it did. For UI screenshots, a headless Chromium driven by Playwright against `make ui` works (the server needs `.env`, so start it through `make`); the empty state needs `data/eval-latest.json` moved aside, then restored.
 
-### MCP listing smoke check
+### MCP smoke check
 
-Run this for an MCP server change. It needs no API key, Index or network listener:
+Run this for an MCP server change. Listing needs no API key, Index or network
+listener; search needs the local Index (and the embedding model); ask also needs
+the Groq key in the checkout's gitignored `.env`:
 
 1. Connect a real stdio Agent host using the `make mcp` configuration in the
-   README. Keep provider keys in the checkout's gitignored `.env`, never in the
-   host configuration.
+   README. Keep provider keys in `.env`, never in the host configuration.
+   Confirm exactly three tools are advertised, all read-only, with only
+   `ask_postmortems` open-world.
 2. Call `list_postmortems` as alice and bob, then with no User. Verify each
    result contains only that User's permitted title, company and source URL;
    the no-User result is empty. Try an unexpected `user` argument and confirm it
-   is rejected or has no effect on the process's configured User.
-3. Configure an unknown User and verify its one-time warning is on stderr.
+   is rejected and does not change the process's configured User.
+3. Call `search_postmortems` in both `vector` and `hybrid` modes as alice, bob and
+   no User with the access-control question below. Verify ranked excerpts with
+   Citations for alice, the generic `Access denied.` for bob and an empty result
+   for no User. The first call loads the embedding model and is slower. It
+   needs no key and makes no provider call.
+4. Call `ask_postmortems` with the same question as alice, bob and no User, first
+   with `ANSWER_CACHE=off`, then with the cache on and the question repeated:
+   alice gets a cited answer including the Cloudflare source, bob the generic
+   `Access denied.`, and no User an Abstention at $0 with no generation. With the
+   cache on the repeat reports `cached: true`, $0 and 0 tokens. Quote latency
+   and cost from the run, not from docs.
+5. Configure an unknown User and verify its one-time warning is on stderr.
    Close the host connection and confirm the server exits successfully.
-4. Run `make -n mcp ARGS="--user alice"` and verify it expands to the expected
+6. Run `make -n mcp ARGS="--user alice"` and verify it expands to the expected
    command and arguments. Confirm an ordinary launch does not echo the Make
-   recipe. Automated subprocess tests also cover clean protocol stdout and
-   startup rejection for malformed telemetry and Retrieval-mode settings.
+   recipe. Automated subprocess tests also cover clean protocol stdout (including
+   a library `print` during a search) and startup rejection for malformed
+   telemetry and Retrieval-mode settings.
+
+The access-control question is `How did the leap second affect Cloudflare's DNS?`.
+Offline protocol tests (`tests/test_mcp_server.py`) use a fake embedder and a
+mocked generation client; they are not a live-provider result.
 
 Record the worktree, branch, head, exact host and commands, and observed results.
-Label mocked protocol tests separately from a real-host smoke; an unavailable or
-unrun host check remains unverified.
+Label mocked protocol tests separately from a real-host smoke, and live-provider
+from mocked results; an unavailable or unrun host check remains unverified.
 
 Save a screenshot under `docs/evidence/`, stop any server you started, and never commit `.env`, cached source text or the index.
 

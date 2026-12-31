@@ -1,6 +1,6 @@
 # Incident RAG: MCP server for AI agents
 
-**Status:** Issue 01 (fixed-User stdio listing) is implemented; its live Agent-host smoke remains unverified. Issues 02 and 03 are not implemented. See the [issue map](./map.md) for the approved three-ticket breakdown and test seams.
+**Status:** All three tools (`list_postmortems`, `search_postmortems`, `ask_postmortems`) are implemented and covered by offline protocol tests. The live Agent-host smoke matrix (search in both modes and live-provider ask as alice, bob and no User) remains unverified, so tickets 01-03 stay open. GitHub tickets: [#37](https://github.com/saravanaspace/incident-rag/issues/37) (search) and [#38](https://github.com/saravanaspace/incident-rag/issues/38) (ask). See the [issue map](./map.md) for the approved three-ticket breakdown and test seams.
 **Triage:** ready-for-agent
 **Source:** GitHub issue [#25 "add mcp server"](https://github.com/saravanaspace/incident-rag/issues/25). The issue has no body; its one comment, from the owner, says: "create a mcp support for this application so AI agents can connect to this app and get details about postmortems".
 **Scope:** A local MCP server, run over stdio, through which an agent host can search, ask about and list the Postmortems visible to one simulated User. It adds a fourth caller of the shared pipeline and one small shared pipeline function. It does not change corpus eligibility, chunking, Retrieval modes, ranking, the evidence prompt, Abstention rules, Access control, the Answer cache, the Judge or evaluation.
